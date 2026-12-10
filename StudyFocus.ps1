@@ -304,7 +304,7 @@ function Get-DefaultConfig {
         }
         popup         = [ordered]@{
             mode           = 'corner'   # corner | center
-            timeoutSeconds = 20
+            timeoutSeconds = 60
         }
         idleMinutes              = 5
         soundEnabled             = $true
@@ -456,9 +456,9 @@ function Repair-Config {
     if ($null -ne $rawPopup) {
         $pmode = [string](Get-Prop $rawPopup 'mode' '')
         if ($pmode -in @('corner', 'center')) { $cfg.popup.mode = $pmode }
-        $tsec = 20
+        $tsec = 60
         if ([int]::TryParse([string](Get-Prop $rawPopup 'timeoutSeconds' ''), [ref]$tsec)) {
-            $cfg.popup.timeoutSeconds = [Math]::Clamp($tsec, 0, 300)
+            $cfg.popup.timeoutSeconds = [Math]::Clamp($tsec, 0, 600)
         }
     }
 
@@ -1410,8 +1410,10 @@ $script:ActiveProbeId        = $null
 $script:ActiveProbeContext   = $null
 $script:PopupShownAt         = $null
 $script:PopupTimeoutSec      = 0
+$script:PopupRemainingSec    = 0.0
 $script:InResetCuePhase      = $false
 $script:ResetCueUntil        = $null
+$script:ResetRemainingSec    = 0.0
 $script:ParkTypingPaused     = $false
 $script:UrgeUnlockAt         = $null
 $script:UrgeFocusedLabel     = ''
@@ -1629,14 +1631,15 @@ function Complete-Probe {
 
         $panelProbe.Visibility = 'Collapsed'
         $panelReset.Visibility = 'Visible'
-        $txtCd.Text = '6s 后收起'
+        $txtCd.Text = '12s 后收起'
         $bar.Background = Convert-Brush '#F97316'
 
-        $script:InResetCuePhase  = $true
-        $script:ParkTypingPaused = $false
-        $script:UrgeUnlockAt     = $null
-        $script:PopupShownAt     = [DateTimeOffset]::Now
-        $script:ResetCueUntil    = [DateTimeOffset]::Now.AddSeconds(6)
+        $script:InResetCuePhase   = $true
+        $script:ParkTypingPaused  = $false
+        $script:UrgeUnlockAt      = $null
+        $script:PopupShownAt      = [DateTimeOffset]::Now
+        $script:ResetRemainingSec = 12.0
+        $script:ResetCueUntil     = [DateTimeOffset]::Now.AddSeconds(12)
 
         Position-ProbeWindow -Window $win
         Schedule-NextProbe -OverrideMinutes $NextOverrideMin
@@ -1818,8 +1821,10 @@ function Show-ProbePopup {
     $script:ActiveProbeId      = [guid]::NewGuid().ToString('N').Substring(0, 12)
     $script:ActiveProbeContext = $ctx
     $script:PopupShownAt       = [DateTimeOffset]::Now
+    $script:PopupRemainingSec  = [double]$script:PopupTimeoutSec
     $script:InResetCuePhase    = $false
     $script:ResetCueUntil      = $null
+    $script:ResetRemainingSec  = 0.0
     $script:ParkTypingPaused   = $false
 
     $btnFocused.Add_Click({
@@ -2424,8 +2429,11 @@ try {
             }
         }
 
-        # 4. Handle active popup urge-surfing cooldown, countdown, and reset cue timeout
+        # 4. Handle active popup urge-surfing cooldown, hover-paused countdown, and reset cue timeout
         if ($null -ne $script:ActiveProbeWindow) {
+            $stepSec = [Math]::Clamp($tickGap, 0.0, 2.0)
+            $isHover = [bool]$script:ActiveProbeWindow.IsMouseOver
+
             if ($script:InResetCuePhase) {
                 $tbPark = $script:ActiveProbeWindow.FindName('TxtParkIdea')
                 if ($script:ParkTypingPaused -or $tbPark.IsKeyboardFocusWithin -or -not [string]::IsNullOrWhiteSpace($tbPark.Text)) {
@@ -2433,15 +2441,19 @@ try {
                     $script:ActiveProbeWindow.FindName('BarProgress').Width = 395
                     return
                 }
-                $rem = ($script:ResetCueUntil - $now).TotalSeconds
-                if ($rem -le 0) {
+                if ($isHover) {
+                    $script:ActiveProbeWindow.FindName('TxtCountdown').Text = "悬停暂停 ($([int][Math]::Ceiling($script:ResetRemainingSec))s)"
+                    return
+                }
+                $script:ResetRemainingSec = [Math]::Max(0.0, $script:ResetRemainingSec - $stepSec)
+                if ($script:ResetRemainingSec -le 0) {
                     Close-ActiveProbe
                 } else {
-                    $script:ActiveProbeWindow.FindName('TxtCountdown').Text = "$([int][Math]::Ceiling($rem))s 后收起"
-                    $script:ActiveProbeWindow.FindName('BarProgress').Width = [Math]::Max(0, 395.0 * ($rem / 6.0))
+                    $script:ActiveProbeWindow.FindName('TxtCountdown').Text = "$([int][Math]::Ceiling($script:ResetRemainingSec))s 后收起"
+                    $script:ActiveProbeWindow.FindName('BarProgress').Width = [Math]::Max(0, 395.0 * ($script:ResetRemainingSec / 12.0))
                 }
             } else {
-                # Urge Surfing button unlock countdown
+                # Urge Surfing button unlock countdown (always ticks even while hovering)
                 if ($null -ne $script:UrgeUnlockAt) {
                     $uRem = ($script:UrgeUnlockAt - $now).TotalSeconds
                     $bf = $script:ActiveProbeWindow.FindName('BtnFocused')
@@ -2460,13 +2472,16 @@ try {
                 }
 
                 if ($script:PopupTimeoutSec -gt 0 -and $null -ne $script:PopupShownAt) {
-                    $elapsed = ($now - $script:PopupShownAt).TotalSeconds
-                    $rem = $script:PopupTimeoutSec - $elapsed
-                    if ($rem -le 0) {
+                    if ($isHover) {
+                        $script:ActiveProbeWindow.FindName('TxtCountdown').Text = "悬停暂停 ($([int][Math]::Ceiling($script:PopupRemainingSec))s)"
+                        return
+                    }
+                    $script:PopupRemainingSec = [Math]::Max(0.0, $script:PopupRemainingSec - $stepSec)
+                    if ($script:PopupRemainingSec -le 0) {
                         Complete-Probe -Outcome 'unanswered'
                     } else {
-                        $script:ActiveProbeWindow.FindName('TxtCountdown').Text = "$([int][Math]::Ceiling($rem))s"
-                        $script:ActiveProbeWindow.FindName('BarProgress').Width = [Math]::Max(0, 395.0 * ($rem / $script:PopupTimeoutSec))
+                        $script:ActiveProbeWindow.FindName('TxtCountdown').Text = "$([int][Math]::Ceiling($script:PopupRemainingSec))s"
+                        $script:ActiveProbeWindow.FindName('BarProgress').Width = [Math]::Max(0, 395.0 * ($script:PopupRemainingSec / $script:PopupTimeoutSec))
                     }
                 }
             }
