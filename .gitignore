@@ -1,0 +1,8 @@
+# Local runtime / OS files
+*.log
+*.jsonl
+*.tmp
+config.json
+.DS_Store
+Thumbs.db
+desktop.ini

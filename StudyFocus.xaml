@@ -1,0 +1,315 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="StudyFocus 专注抽查"
+        Width="415"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        FontFamily="Microsoft YaHei UI">
+
+    <Window.Resources>
+        <Style x:Key="CardButtonBase" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BtnBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.48"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.76"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="IconCloseButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Width" Value="24"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="B" Property="Background" Value="#334155"/>
+                                <Setter Property="Foreground" Value="#F8FAFC"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="CardRootBorder"
+            Margin="10"
+            Background="#F7111827"
+            BorderBrush="#334155"
+            BorderThickness="1"
+            CornerRadius="14">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.45" Color="#000000"/>
+        </Border.Effect>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top accent bar -->
+            <Border x:Name="TopAccentBar" Grid.Row="0" Height="3.5" CornerRadius="14,14,0,0" Background="#6366F1"/>
+
+            <!-- Main body -->
+            <StackPanel Grid.Row="1" Margin="18,14,18,14">
+                <!-- Header row -->
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotAccent" Width="8" Height="8" Fill="#818CF8" Margin="0,0,7,0"/>
+                        <TextBlock x:Name="TxtHeaderTitle" Text="专注抽查" Foreground="#E2E8F0" FontSize="12.5" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="TxtMeta" Text=" · 今日 0/0" Foreground="#94A3B8" FontSize="11.5" Margin="4,1,0,0"/>
+                    </StackPanel>
+
+                    <TextBlock x:Name="TxtCountdown"
+                               Grid.Column="1"
+                               Text=""
+                               Foreground="#64748B"
+                               FontSize="11"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0"/>
+
+                    <Button x:Name="BtnClose" Grid.Column="2" Content="✕" Style="{StaticResource IconCloseButton}" ToolTip="暂不作答（不打断）"/>
+                </Grid>
+
+                <!-- ActivityWatch Live Context Badge -->
+                <Border x:Name="BorderAwContext"
+                        Background="#2A1F0D"
+                        BorderBrush="#B45309"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,7"
+                        Margin="0,0,0,10"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="TxtAwContext"
+                               Text=""
+                               Foreground="#FDE68A"
+                               FontSize="11.5"
+                               TextWrapping="Wrap"
+                               LineHeight="17"/>
+                </Border>
+
+                <!-- Goal badge (collapsed if empty) -->
+                <Border x:Name="BorderGoal"
+                        Background="#1E293B"
+                        BorderBrush="#334155"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,6"
+                        Margin="0,0,0,10"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="下一步目标：" Foreground="#818CF8" FontSize="11.5" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="TxtGoal"
+                                   Text=""
+                                   Foreground="#E2E8F0"
+                                   FontSize="11.5"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxWidth="260"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Probe panel (normal state) -->
+                <StackPanel x:Name="PanelProbe">
+                    <TextBlock x:Name="TxtPrompt"
+                               Text="过去这 10 分钟，你在推进眼前的学习目标吗？"
+                               Foreground="#F8FAFC"
+                               FontSize="14.5"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               LineHeight="22"
+                               Margin="0,0,0,6"/>
+
+                    <TextBlock x:Name="TxtSubHint"
+                               Text="诚实记录比追求 100% 更有用。"
+                               Foreground="#94A3B8"
+                               FontSize="11.5"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,14"/>
+
+                    <!-- Primary action buttons -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="BtnFocused"
+                                Grid.Column="0"
+                                Content="✓ 专注学习中"
+                                Background="#4F46E5"
+                                Foreground="#FFFFFF"
+                                Style="{StaticResource CardButtonBase}"/>
+
+                        <Button x:Name="BtnDrifted"
+                                Grid.Column="2"
+                                Content="↺ 走神了，拉回"
+                                Background="#1E293B"
+                                Foreground="#FDBA74"
+                                BorderBrush="#9A3412"
+                                BorderThickness="1"
+                                Style="{StaticResource CardButtonBase}"/>
+                    </Grid>
+
+                    <!-- Secondary row -->
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Button x:Name="BtnSnooze"
+                                Grid.Column="0"
+                                Content="推迟 5 分钟"
+                                Background="#1E293B"
+                                Foreground="#CBD5E1"
+                                Style="{StaticResource CardButtonBase}"
+                                FontWeight="Normal"
+                                Padding="10,6"/>
+
+                        <Button x:Name="BtnFlow"
+                                Grid.Column="2"
+                                Content="深度心流 20m"
+                                Background="#0F766E"
+                                Foreground="#CCFBF1"
+                                Style="{StaticResource CardButtonBase}"
+                                Padding="10,6"
+                                Visibility="Collapsed"
+                                ToolTip="已连续专注，开启 20 分钟免打扰"/>
+                    </Grid>
+                </StackPanel>
+
+                <!-- Inline Implementation Intention + Thought Parking Lot panel -->
+                <StackPanel x:Name="PanelReset" Visibility="Collapsed">
+                    <TextBlock x:Name="TxtResetTitle"
+                               Text="没关系，察觉走神就是拉回注意力的开始"
+                               Foreground="#FDBA74"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               Margin="0,0,0,8"/>
+
+                    <Border Background="#1E293B"
+                            BorderBrush="#475569"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="11,9"
+                            Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="立刻执行下一步（如果-那么计划）："
+                                       Foreground="#94A3B8"
+                                       FontSize="11"
+                                       Margin="0,0,0,3"/>
+                            <TextBlock x:Name="TxtResetCue"
+                                       Text="把手机屏幕扣下，关掉无关标签页，回到眼前这一页/这一题，只完成下一个最小动作。"
+                                       Foreground="#F8FAFC"
+                                       FontSize="12.5"
+                                       TextWrapping="Wrap"
+                                       LineHeight="19"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Thought Parking Lot (Zeigarnik cognitive closure) -->
+                    <TextBlock Text="念头停机坪（可选）：先把想折腾的 AI 想法存这里，学完再玩"
+                               Foreground="#94A3B8"
+                               FontSize="11"
+                               Margin="0,0,0,4"/>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TxtParkIdea"
+                                 Grid.Column="0"
+                                 Background="#0F172A"
+                                 Foreground="#F8FAFC"
+                                 BorderBrush="#475569"
+                                 BorderThickness="1"
+                                 Padding="8,6"
+                                 FontSize="12"
+                                 CaretBrush="#F8FAFC"/>
+                        <Button x:Name="BtnParkSave"
+                                Grid.Column="2"
+                                Content="停放并学习"
+                                Background="#0F766E"
+                                Foreground="#CCFBF1"
+                                Style="{StaticResource CardButtonBase}"
+                                Padding="10,6"
+                                FontSize="12"/>
+                    </Grid>
+                    <TextBlock x:Name="TxtParkError"
+                               Text=""
+                               Foreground="#FCA5A5"
+                               FontSize="11"
+                               Margin="0,0,0,6"
+                               Visibility="Collapsed"/>
+
+                    <Button x:Name="BtnBackToWork"
+                            Content="不记了，立刻回到学习"
+                            Background="#4F46E5"
+                            Foreground="#FFFFFF"
+                            Style="{StaticResource CardButtonBase}"/>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Bottom auto-dismiss progress bar -->
+            <Border Grid.Row="2" Height="3" CornerRadius="0,0,14,14" Background="#1E293B" ClipToBounds="True">
+                <Border x:Name="BarProgress"
+                        HorizontalAlignment="Left"
+                        Width="395"
+                        Background="#6366F1"
+                        CornerRadius="0,0,0,14"/>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

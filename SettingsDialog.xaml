@@ -1,0 +1,214 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="StudyFocus 设置"
+        Width="550"
+        MaxHeight="720"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="#0F172A"
+        Foreground="#F8FAFC"
+        FontFamily="Microsoft YaHei UI">
+
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="7,5"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="CaretBrush" Value="#F8FAFC"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,3,0,3"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="ActionBtn" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="16,8"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="B" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,16,20,18">
+            <TextBlock Text="学习目标与执行意图（Zimmerman SRL）" Foreground="#818CF8" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+            <TextBlock Text="当前下一步最小学习动作（越具体越容易启动，例如：刷完控制基础 15 张 Anki）" Margin="0,0,0,3"/>
+            <TextBox x:Name="TxtGoal" Margin="0,0,0,8"/>
+
+            <TextBlock Text="走神后的「如果-那么」拉回微动作" Margin="0,0,0,3"/>
+            <TextBox x:Name="TxtResetCue" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+            <CheckBox x:Name="ChkRecall" Content="在普通学习抽查中穿插「主动回忆 / 费曼 1 句自检」提示"/>
+
+            <Border Height="1" Background="#1E293B" Margin="0,8,0,10"/>
+
+            <TextBlock Text="抽查节奏与时段" Foreground="#818CF8" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <RadioButton x:Name="RadVariable" Content="微随机间隔（防大脑掐点）" GroupName="IntervalMode" Margin="0,0,20,0"/>
+                <RadioButton x:Name="RadFixed" Content="固定间隔" GroupName="IntervalMode"/>
+            </StackPanel>
+
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="55"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="55"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="55"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="随机范围：" Margin="0,0,5,0"/>
+                <TextBox x:Name="TxtMinMin" Grid.Column="1" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text=" ~ " Margin="4,0"/>
+                <TextBox x:Name="TxtMaxMin" Grid.Column="3" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="4" Text=" 分   固定：" Margin="6,0"/>
+                <TextBox x:Name="TxtFixedMin" Grid.Column="5" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="6" Text=" 分" Margin="4,0,0,0"/>
+            </Grid>
+
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="68"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="68"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="52"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="学习时段：" Margin="0,0,5,0"/>
+                <TextBox x:Name="TxtStart" Grid.Column="1" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text=" - " Margin="4,0"/>
+                <TextBox x:Name="TxtEnd" Grid.Column="3" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="4" Text="   空闲跳过：" Margin="8,0,4,0"/>
+                <TextBox x:Name="TxtIdleMin" Grid.Column="5" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="6" Text=" 分(0关)" Margin="4,0,0,0" Foreground="#94A3B8" FontSize="11"/>
+            </Grid>
+
+            <Border Height="1" Background="#1E293B" Margin="0,0,0,10"/>
+
+            <TextBlock Text="ActivityWatch 联动 · AI Vibe 防沉迷 &amp; 切窗碎片监测" Foreground="#FBBF24" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+            <CheckBox x:Name="ChkAiGuard" Content="启用 ActivityWatch 联动：识别 AI Vibe 折腾与高频切窗碎片化"/>
+
+            <Grid Margin="18,4,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="46"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="46"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="46"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="近 " Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtAwLookback" Grid.Column="1" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text=" 分内 AI ≥ " Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtAwWarn" Grid.Column="3" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="4" Text=" 分警示  |  切窗 ≥ " Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtFragThreshold" Grid.Column="5" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="6" Text=" 次提示" Foreground="#94A3B8"/>
+            </Grid>
+
+            <Grid Margin="18,2,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="48"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="冲动冲浪冷却（AI 警示卡防条件反射秒点继续/推迟）：" Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtUrgeSec" Grid.Column="1" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text=" 秒（0 关闭，普通卡不生效）" Foreground="#94A3B8" FontSize="11"/>
+            </Grid>
+
+            <CheckBox x:Name="ChkLateNight" Content="深夜防熬夜折腾 AI 守卫（即使已过学习时段，深夜泡 AI 也会提醒收手）"/>
+
+            <Grid Margin="18,4,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="64"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="64"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="48"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="深夜时段：" Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtLateStart" Grid.Column="1" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text=" - " Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtLateEnd" Grid.Column="3" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="4" Text="  AI ≥ " Foreground="#94A3B8"/>
+                <TextBox x:Name="TxtLateMin" Grid.Column="5" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="6" Text=" 分触发" Foreground="#94A3B8"/>
+            </Grid>
+
+            <TextBlock Text="学习白名单关键词（逗号分隔，最高优先级，命中不误判）" Foreground="#94A3B8" Margin="0,2,0,3"/>
+            <TextBox x:Name="TxtWhitelist" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+            <TextBlock Text="AI Vibe / 终端 CLI / Agent 警戒词（逗号分隔；网页 AI Chat 默认归学习）" Foreground="#94A3B8" Margin="0,0,0,3"/>
+            <TextBox x:Name="TxtAiKeywords" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+            <Border Height="1" Background="#1E293B" Margin="0,0,0,10"/>
+
+            <TextBlock Text="弹窗方式与防打扰" Foreground="#818CF8" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="52"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <RadioButton x:Name="RadCorner" Grid.Column="0" Content="右下角柔和卡片（不抢焦点）" GroupName="PopupMode" Margin="0,0,14,0"/>
+                <RadioButton x:Name="RadCenter" Grid.Column="1" Content="屏幕居中" GroupName="PopupMode"/>
+                <TextBlock Grid.Column="3" Text="自动收起：" Margin="0,0,5,0"/>
+                <TextBox x:Name="TxtTimeoutSec" Grid.Column="4" HorizontalContentAlignment="Center"/>
+                <TextBlock Grid.Column="5" Text=" 秒(0常驻)" Margin="4,0,0,0" Foreground="#94A3B8" FontSize="11"/>
+            </Grid>
+
+            <CheckBox x:Name="ChkSound" Content="弹窗时播放轻柔系统提示音"/>
+            <CheckBox x:Name="ChkStretchly" Content="检测到本机 Stretchly 正在提醒休息时自动避让"/>
+            <CheckBox x:Name="ChkFullscreen" Content="检测到全屏应用（如全屏视频/PPT/游戏）时自动避让"/>
+            <CheckBox x:Name="ChkStartup" Content="开机自动静默启动（写入当前用户启动项，免管理员权限）"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                <Button x:Name="BtnCancel" Content="取消" Background="#1E293B" Foreground="#CBD5E1" Style="{StaticResource ActionBtn}" Margin="0,0,10,0"/>
+                <Button x:Name="BtnSave" Content="保存并生效" Background="#4F46E5" Foreground="#FFFFFF" Style="{StaticResource ActionBtn}"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>
