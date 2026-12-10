@@ -1933,9 +1933,21 @@ function Show-ProbePopup {
 
 #region Settings & Review Dialogs
 
+function Bring-WindowToFront {
+    param([System.Windows.Window]$Window)
+    if ($null -eq $Window) { return }
+    if ($Window.WindowState -eq [System.Windows.WindowState]::Minimized) {
+        $Window.WindowState = [System.Windows.WindowState]::Normal
+    }
+    $Window.Topmost = $true
+    [void]$Window.Activate()
+    $Window.Topmost = $false
+    [void]$Window.Focus()
+}
+
 function Show-SettingsDialog {
     if ($null -ne $script:SettingsWindow) {
-        $script:SettingsWindow.Activate() | Out-Null
+        Bring-WindowToFront -Window $script:SettingsWindow
         return
     }
 
@@ -2040,7 +2052,7 @@ function Show-SettingsDialog {
 
     $win.Add_Closed({ $script:SettingsWindow = $null })
     $win.Show()
-    $win.Activate() | Out-Null
+    Bring-WindowToFront -Window $win
 }
 
 function Populate-ReviewWindow {
@@ -2144,7 +2156,7 @@ function Show-ReviewDialog {
     param([switch]$FocusParkingInput)
     if ($null -ne $script:ReviewWindow) {
         Populate-ReviewWindow -Win $script:ReviewWindow
-        $script:ReviewWindow.Activate() | Out-Null
+        Bring-WindowToFront -Window $script:ReviewWindow
         if ($FocusParkingInput) { [void]$script:ReviewWindow.FindName('TxtReviewParkInput').Focus() }
         return
     }
@@ -2211,7 +2223,7 @@ function Show-ReviewDialog {
     $win.Add_Closed({ $script:ReviewWindow = $null })
 
     $win.Show()
-    $win.Activate() | Out-Null
+    Bring-WindowToFront -Window $win
     if ($FocusParkingInput) { [void]$win.FindName('TxtReviewParkInput').Focus() }
 }
 
@@ -2259,6 +2271,11 @@ function Exit-StudyFocus {
 try {
     $script:App = [System.Windows.Application]::new()
     $script:App.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
+    $script:App.Add_DispatcherUnhandledException({
+        param($s, $e)
+        Write-ErrorLog "Unhandled WPF Dispatcher exception: $($e.Exception)"
+        $e.Handled = $true
+    })
 
     $script:TrayIcon     = New-TrayIcon
     $script:Tray         = [System.Windows.Forms.NotifyIcon]::new()
