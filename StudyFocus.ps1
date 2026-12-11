@@ -106,6 +106,9 @@ public static class StudyFocusNative
     }
 
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const int GWL_STYLE = -16;
+    private const uint WS_CAPTION = 0x00C00000;
+    private const uint WS_THICKFRAME = 0x00040000;
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -114,6 +117,9 @@ public static class StudyFocusNative
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll")]
     private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
@@ -221,6 +227,17 @@ public static class StudyFocusNative
             if (!pids.Contains(pid)) return true;
             if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
 
+            StringBuilder sbTitle = new StringBuilder(128);
+            GetWindowText(hwnd, sbTitle, sbTitle.Capacity);
+            string title = sbTitle.ToString();
+            if (title.IndexOf("Preferences", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("偏好设置", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("About", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("关于", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
             RECT r;
             if (GetWindowRect(hwnd, out r))
             {
@@ -256,6 +273,13 @@ public static class StudyFocusNative
         string className = cls.ToString();
         if (className == "Progman" || className == "WorkerW" ||
             className == "Shell_TrayWnd" || className == "Shell_SecondaryTrayWnd")
+        {
+            return false;
+        }
+
+        // Ordinary maximized desktop windows keep both caption and thick resize frame; exclude them
+        uint style = unchecked((uint)GetWindowLong(hwnd, GWL_STYLE));
+        if ((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME) == WS_THICKFRAME)
         {
             return false;
         }
@@ -326,7 +350,7 @@ function Get-DefaultConfig {
             aiKeywords           = @(
                 'antigravity', 'workbuddy', 'deepseek harness', 'windowsterminal', 'pwsh', 'cmd.exe',
                 '豆包工作', 'linux.do', 'linux do', '知乎', 'cursor', 'opencode',
-                'trae', 'zed', 'qoder', 'cline', 'qwen', 'cherry', 'strata', 'π - session'
+                'trae', 'zed', 'qoder', 'cline', 'qwen4', 'cherry', 'strata', 'π - session'
             )
             studyWhitelist       = @(
                 'anki', '毕业设计', '控制基础', '概率论', '机械制造',
@@ -342,12 +366,48 @@ function Get-DefaultConfig {
     }
 }
 
+function ConvertFrom-JsonSafe {
+    param(
+        [string]$Json,
+        [switch]$NoEnumerate
+    )
+    if ($NoEnumerate) {
+        return ($Json | ConvertFrom-Json -DateKind String -NoEnumerate)
+    }
+    return ($Json | ConvertFrom-Json -DateKind String)
+}
+
+function TryParse-IsoTimestamp {
+    param(
+        [string]$Text,
+        [ref]$Result
+    )
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    return [DateTimeOffset]::TryParse(
+        $Text.Trim(),
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::RoundtripKind,
+        $Result
+    )
+}
+
+function Normalize-TimeHHMM {
+    param([string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
+    $t = $Value.Trim()
+    if ($t -match '^(\d{1,2}):(\d{2})$') {
+        $h = [int]$Matches[1]
+        $m = [int]$Matches[2]
+        if ($h -ge 0 -and $h -le 23 -and $m -ge 0 -and $m -le 59) {
+            return ('{0:D2}:{1:D2}' -f $h, $m)
+        }
+    }
+    return $null
+}
+
 function Test-TimeHHMM {
     param([string]$Value)
-    $parsed = [TimeSpan]::Zero
-    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
-    if ($Value -notmatch '^\d{2}:\d{2}$') { return $false }
-    return [TimeSpan]::TryParseExact($Value, 'hh\:mm', [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)
+    return ($null -ne (Normalize-TimeHHMM $Value))
 }
 
 function Test-HasProp {
@@ -422,10 +482,10 @@ function Repair-Config {
 
     $rawSched = Get-Prop $Raw 'schedule'
     if ($null -ne $rawSched) {
-        $sStart = [string](Get-Prop $rawSched 'start' '')
-        $sEnd   = [string](Get-Prop $rawSched 'end' '')
-        if (Test-TimeHHMM $sStart) { $cfg.schedule.start = $sStart }
-        if (Test-TimeHHMM $sEnd)   { $cfg.schedule.end   = $sEnd }
+        $sStart = Normalize-TimeHHMM ([string](Get-Prop $rawSched 'start' ''))
+        $sEnd   = Normalize-TimeHHMM ([string](Get-Prop $rawSched 'end' ''))
+        if ($null -ne $sStart) { $cfg.schedule.start = $sStart }
+        if ($null -ne $sEnd)   { $cfg.schedule.end   = $sEnd }
     }
 
     $rawInt = Get-Prop $Raw 'interval'
@@ -509,10 +569,10 @@ function Repair-Config {
         $rawLn = Get-Prop $rawAi 'lateNightGuard'
         if ($null -ne $rawLn) {
             $cfg.aiGuard.lateNightGuard.enabled = ConvertTo-SafeBool (Get-Prop $rawLn 'enabled') $cfg.aiGuard.lateNightGuard.enabled
-            $lnStart = [string](Get-Prop $rawLn 'start' '')
-            $lnEnd   = [string](Get-Prop $rawLn 'end' '')
-            if (Test-TimeHHMM $lnStart) { $cfg.aiGuard.lateNightGuard.start = $lnStart }
-            if (Test-TimeHHMM $lnEnd)   { $cfg.aiGuard.lateNightGuard.end   = $lnEnd }
+            $lnStart = Normalize-TimeHHMM ([string](Get-Prop $rawLn 'start' ''))
+            $lnEnd   = Normalize-TimeHHMM ([string](Get-Prop $rawLn 'end' ''))
+            if ($null -ne $lnStart) { $cfg.aiGuard.lateNightGuard.start = $lnStart }
+            if ($null -ne $lnEnd)   { $cfg.aiGuard.lateNightGuard.end   = $lnEnd }
             $lnMin = 10
             if ([int]::TryParse([string](Get-Prop $rawLn 'aiTriggerMinutes' ''), [ref]$lnMin)) {
                 $cfg.aiGuard.lateNightGuard.aiTriggerMinutes = [Math]::Clamp($lnMin, 1, 60)
@@ -529,16 +589,16 @@ function Repair-Config {
 function Load-Config {
     param([string]$Path = $script:ConfigPath)
     $dir = Split-Path -Parent $Path
-    if (-not (Test-Path $dir)) {
+    if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
-    if (-not (Test-Path $Path)) {
+    if (-not (Test-Path -LiteralPath $Path)) {
         $def = Get-DefaultConfig
         Save-Config -Config $def -Path $Path
         return $def
     }
     try {
-        $raw = Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        $raw = ConvertFrom-JsonSafe -Json (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
         $repaired = Repair-Config -Raw $raw
         # Upgrade schema < 4 smoothly on disk (preserves user keywords if already >= 3)
         $rawVer = 0
@@ -581,7 +641,7 @@ function Get-ExpectedStartupCommand {
 
 function Get-StartupEnabled {
     try {
-        if (-not (Test-Path $script:LauncherVbs)) { return $false }
+        if (-not (Test-Path -LiteralPath $script:LauncherVbs)) { return $false }
         $item = Get-ItemProperty -Path $script:RunRegPath -Name $script:RunRegName -ErrorAction SilentlyContinue
         $val = ([string](Get-Prop $item $script:RunRegName '')).Trim()
         return $val.Equals((Get-ExpectedStartupCommand), [System.StringComparison]::OrdinalIgnoreCase)
@@ -596,9 +656,14 @@ function Set-StartupEnabled {
         if (-not (Test-Path $script:RunRegPath)) {
             New-Item -Path $script:RunRegPath -Force | Out-Null
         }
-        Set-ItemProperty -Path $script:RunRegPath -Name $script:RunRegName -Value (Get-ExpectedStartupCommand) -Type String
+        Set-ItemProperty -Path $script:RunRegPath -Name $script:RunRegName -Value (Get-ExpectedStartupCommand) -Type String -ErrorAction Stop
     } else {
-        Remove-ItemProperty -Path $script:RunRegPath -Name $script:RunRegName -ErrorAction SilentlyContinue
+        if (Test-Path $script:RunRegPath) {
+            $item = Get-ItemProperty -Path $script:RunRegPath -Name $script:RunRegName -ErrorAction SilentlyContinue
+            if ($null -ne $item -and (Test-HasProp $item $script:RunRegName)) {
+                Remove-ItemProperty -Path $script:RunRegPath -Name $script:RunRegName -ErrorAction Stop
+            }
+        }
     }
 }
 
@@ -652,25 +717,27 @@ function Read-DailyStats {
     $snoozed    = 0
     $unanswered = 0
     $flowCount  = 0
-    $curStreak  = 0
-    $bestStreak = 0
-    $hourly     = @{}
+    $curStreak          = 0
+    $bestStreak         = 0
+    $trailingSnoozes    = 0
+    $hourly             = @{}
 
-    if (Test-Path $path) {
+    if (Test-Path -LiteralPath $path) {
         foreach ($line in [System.IO.File]::ReadLines($path, [System.Text.Encoding]::UTF8)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try {
-                $obj = $line | ConvertFrom-Json
-                $events.Add($obj)
+                $obj = ConvertFrom-JsonSafe -Json $line
                 $tsStr = [string](Get-Prop $obj 'ts' '')
-                if ([string]::IsNullOrWhiteSpace($tsStr)) { continue }
-                $ts = [DateTimeOffset]::Parse($tsStr)
+                $ts = [DateTimeOffset]::MinValue
+                if (-not (TryParse-IsoTimestamp -Text $tsStr -Result ([ref]$ts))) { continue }
+                $events.Add($obj)
                 $hourKey = $ts.LocalDateTime.ToString('HH:00')
 
                 switch ([string](Get-Prop $obj 'outcome' '')) {
                     'focused' {
                         $focused++
                         $curStreak++
+                        $trailingSnoozes = 0
                         if ($curStreak -gt $bestStreak) { $bestStreak = $curStreak }
                         if (-not $hourly.ContainsKey($hourKey)) { $hourly[$hourKey] = @{ answered = 0; drifted = 0 } }
                         $hourly[$hourKey].answered++
@@ -678,6 +745,7 @@ function Read-DailyStats {
                     'drifted' {
                         $drifted++
                         $curStreak = 0
+                        $trailingSnoozes = 0
                         if (-not $hourly.ContainsKey($hourKey)) { $hourly[$hourKey] = @{ answered = 0; drifted = 0 } }
                         $hourly[$hourKey].answered++
                         $hourly[$hourKey].drifted++
@@ -686,18 +754,24 @@ function Read-DailyStats {
                         $drifted++
                         $aiDrift++
                         $curStreak = 0
+                        $trailingSnoozes = 0
                         if (-not $hourly.ContainsKey($hourKey)) { $hourly[$hourKey] = @{ answered = 0; drifted = 0 } }
                         $hourly[$hourKey].answered++
                         $hourly[$hourKey].drifted++
                     }
                     'snoozed' {
                         $snoozed++
+                        $trailingSnoozes++
                     }
                     'unanswered' {
                         $unanswered++
                     }
                     'flow_started' {
                         $flowCount++
+                        $trailingSnoozes = 0
+                    }
+                    'late_night_stop' {
+                        $trailingSnoozes = 0
                     }
                 }
             } catch {
@@ -710,19 +784,20 @@ function Read-DailyStats {
     $rate = if ($answered -gt 0) { [int][Math]::Round(($focused * 100.0) / $answered) } else { $null }
 
     return [pscustomobject]@{
-        DateString = $Date.ToString('yyyy-MM-dd')
-        Focused    = $focused
-        Drifted    = $drifted
-        AiDrift    = $aiDrift
-        Answered   = $answered
-        Snoozed    = $snoozed
-        Unanswered = $unanswered
-        FlowCount  = $flowCount
-        Streak     = $curStreak
-        BestStreak = $bestStreak
-        FocusRate  = $rate
-        Hourly     = $hourly
-        Events     = $events
+        DateString      = $Date.ToString('yyyy-MM-dd')
+        Focused         = $focused
+        Drifted         = $drifted
+        AiDrift         = $aiDrift
+        Answered        = $answered
+        Snoozed         = $snoozed
+        Unanswered      = $unanswered
+        FlowCount       = $flowCount
+        Streak          = $curStreak
+        BestStreak      = $bestStreak
+        TrailingSnoozes = $trailingSnoozes
+        FocusRate       = $rate
+        Hourly          = $hourly
+        Events          = $events
     }
 }
 
@@ -756,11 +831,11 @@ function Read-ParkingLotItems {
         [string]$Path = $script:ParkingPath
     )
     $items = [System.Collections.Generic.List[object]]::new()
-    if (-not (Test-Path $Path)) { return $items.ToArray() }
+    if (-not (Test-Path -LiteralPath $Path)) { return $items.ToArray() }
     foreach ($line in [System.IO.File]::ReadLines($Path, [System.Text.Encoding]::UTF8)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
-            $obj = $line | ConvertFrom-Json
+            $obj = ConvertFrom-JsonSafe -Json $line
             $st  = [string](Get-Prop $obj 'status' 'open')
             if ($OnlyOpen -and $st -ne 'open') { continue }
             $items.Add($obj)
@@ -774,13 +849,13 @@ function Complete-ParkingLotItem {
         [string]$Id,
         [string]$Path = $script:ParkingPath
     )
-    if ([string]::IsNullOrWhiteSpace($Id) -or -not (Test-Path $Path)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Id) -or -not (Test-Path -LiteralPath $Path)) { return $false }
     $updated = $false
     $outLines = [System.Collections.Generic.List[string]]::new()
     foreach ($line in [System.IO.File]::ReadLines($Path, [System.Text.Encoding]::UTF8)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
-            $obj = $line | ConvertFrom-Json
+            $obj = ConvertFrom-JsonSafe -Json $line
             if ([string](Get-Prop $obj 'id' '') -eq $Id) {
                 $entry = [ordered]@{
                     id     = [string](Get-Prop $obj 'id' '')
@@ -848,9 +923,10 @@ function Test-EventCategory {
         }
     }
 
-    # 2. Explicit community / agent work mode override (before web AI chat so e.g. "最新ChatGPT话题 - LINUX DO", "豆包工作", "DeepSeek Harness", or "知乎" is caught)
-    foreach ($overrideKw in @('linux.do', 'linux do', '豆包工作', 'deepseek harness', '知乎')) {
-        if ($combined.Contains($overrideKw)) {
+    # 2. User-editable AI Vibe / CLI / Agent / distraction keywords (checked before web AI chat so e.g. "最新ChatGPT话题 - LINUX DO" is caught, while removing a keyword in Settings takes effect immediately)
+    foreach ($kw in $Config.aiGuard.aiKeywords) {
+        $k = ([string]$kw).Trim().ToLowerInvariant()
+        if ($k.Length -gt 0 -and $combined.Contains($k)) {
             return 'ai'
         }
     }
@@ -866,14 +942,6 @@ function Test-EventCategory {
         }
     }
 
-    # 4. AI vibe-coding / agent / terminal CLI / tinkering community
-    foreach ($kw in $Config.aiGuard.aiKeywords) {
-        $k = ([string]$kw).Trim().ToLowerInvariant()
-        if ($k.Length -gt 0 -and $combined.Contains($k)) {
-            return 'ai'
-        }
-    }
-
     return 'other'
 }
 
@@ -882,19 +950,32 @@ function Aggregate-AwEvents {
         $Events,
         $Config
     )
-    $aiSec    = 0.0
-    $studySec = 0.0
-    $totalSec = 0.0
-    $topAiApp = ''
-    $aiByApp  = @{}
-    $switches = 0
-    $prevApp  = ''
+    $aiSec      = 0.0
+    $studySec   = 0.0
+    $totalSec   = 0.0
+    $topAiApp   = ''
+    $aiByApp    = @{}
+    $switches   = 0
+    $prevApp    = ''
+    $prevEndTs  = $null
+    $eventCount = 0
 
     foreach ($ev in @($Events)) {
         if ($null -eq $ev) { continue }
         $dur = 0.0
         [void][double]::TryParse([string](Get-Prop $ev 'duration' '0'), [System.Globalization.CultureInfo]::InvariantCulture, [ref]$dur)
         if ($dur -le 0) { continue }
+        $eventCount++
+
+        $evStart = [DateTimeOffset]::MinValue
+        $hasTs = TryParse-IsoTimestamp -Text ([string](Get-Prop $ev 'timestamp' '')) -Result ([ref]$evStart)
+        if ($hasTs -and $null -ne $prevEndTs) {
+            $gapSec = ($evStart - $prevEndTs).TotalSeconds
+            # Excised AFK / lock / sleep gap (>30s) or non-monotonic ordering breaks switch continuity
+            if ($gapSec -gt 30.0 -or $gapSec -lt -5.0) {
+                $prevApp = ''
+            }
+        }
 
         $data  = Get-Prop $ev 'data'
         $app   = [string](Get-Prop $data 'app' '')
@@ -902,8 +983,8 @@ function Aggregate-AwEvents {
         $cat   = Test-EventCategory -App $app -Title $title -Config $Config
 
         if ($cat -eq 'lock') {
-            # Lock screen breaks continuity so post-unlock app isn't counted as a context switch
             $prevApp = ''
+            if ($hasTs) { $prevEndTs = $evStart.AddSeconds($dur) }
             continue
         }
 
@@ -925,6 +1006,10 @@ function Aggregate-AwEvents {
                 }
                 $prevApp = $normApp
             }
+            if ($hasTs) { $prevEndTs = $evStart.AddSeconds($dur) }
+        } elseif ($hasTs -and $null -ne $prevEndTs) {
+            $candEnd = $evStart.AddSeconds($dur)
+            if ($candEnd -gt $prevEndTs) { $prevEndTs = $candEnd }
         }
     }
 
@@ -935,6 +1020,7 @@ function Aggregate-AwEvents {
 
     return [pscustomobject]@{
         Available    = $true
+        HasCoverage  = ($eventCount -gt 0)
         AiMinutes    = [Math]::Round($aiSec / 60.0, 1)
         StudyMinutes = [Math]::Round($studySec / 60.0, 1)
         TotalMinutes = [Math]::Round($totalSec / 60.0, 1)
@@ -955,19 +1041,42 @@ function Ensure-AwBuckets {
         $client = Get-AwHttpClient
         $url    = "$($Config.aiGuard.awApiUrl)/api/0/buckets/"
         $json   = $client.GetStringAsync($url).GetAwaiter().GetResult()
-        $obj    = $json | ConvertFrom-Json
+        $obj    = ConvertFrom-JsonSafe -Json $json
         $names  = @($obj.PSObject.Properties.Name)
 
+        # Pair window and afk buckets strictly on the SAME host suffix
         $hostSuffix = $env:COMPUTERNAME
-        $winBucket  = $names | Where-Object { $_ -eq "aw-watcher-window_$hostSuffix" } | Select-Object -First 1
-        if (-not $winBucket) { $winBucket = $names | Where-Object { $_ -like 'aw-watcher-window_*' } | Select-Object -First 1 }
+        $winSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $afkSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $winMap = @{}
+        $afkMap = @{}
+        foreach ($n in $names) {
+            if ($n -like 'aw-watcher-window_*') {
+                $h = $n.Substring('aw-watcher-window_'.Length)
+                [void]$winSet.Add($h)
+                $winMap[$h.ToLowerInvariant()] = $n
+            } elseif ($n -like 'aw-watcher-afk_*') {
+                $h = $n.Substring('aw-watcher-afk_'.Length)
+                [void]$afkSet.Add($h)
+                $afkMap[$h.ToLowerInvariant()] = $n
+            }
+        }
 
-        $afkBucket  = $names | Where-Object { $_ -eq "aw-watcher-afk_$hostSuffix" } | Select-Object -First 1
-        if (-not $afkBucket) { $afkBucket = $names | Where-Object { $_ -like 'aw-watcher-afk_*' } | Select-Object -First 1 }
+        $chosenHost = $null
+        if ($winSet.Contains($hostSuffix) -and $afkSet.Contains($hostSuffix)) {
+            $chosenHost = $hostSuffix.ToLowerInvariant()
+        } else {
+            foreach ($h in $winSet) {
+                if ($afkSet.Contains($h)) {
+                    $chosenHost = $h.ToLowerInvariant()
+                    break
+                }
+            }
+        }
 
-        if ($winBucket -and $afkBucket) {
-            $script:AwWindowBucket = [string]$winBucket
-            $script:AwAfkBucket    = [string]$afkBucket
+        if ($null -ne $chosenHost) {
+            $script:AwWindowBucket = [string]$winMap[$chosenHost]
+            $script:AwAfkBucket    = [string]$afkMap[$chosenHost]
             return $true
         }
         $script:AwBackoffUntil = $now.AddMinutes(2)
@@ -981,7 +1090,7 @@ function Ensure-AwBuckets {
 function Parse-AwQueryEvents {
     param([string]$ResponseJson)
     if ([string]::IsNullOrWhiteSpace($ResponseJson)) { return @() }
-    $parsed = $ResponseJson | ConvertFrom-Json -NoEnumerate
+    $parsed = ConvertFrom-JsonSafe -Json $ResponseJson -NoEnumerate
     if ($parsed -is [System.Array] -and $parsed.Count -gt 0) {
         $first = $parsed[0]
         if ($first -is [System.Array]) {
@@ -1000,6 +1109,7 @@ function Query-AwWindowSummary {
     )
     $fallback = [pscustomobject]@{
         Available    = $false
+        HasCoverage  = $false
         AiMinutes    = 0.0
         StudyMinutes = 0.0
         TotalMinutes = 0.0
@@ -1034,6 +1144,8 @@ function Query-AwWindowSummary {
         try {
             $resp = $client.PostAsync($url, $content).GetAwaiter().GetResult()
             if (-not $resp.IsSuccessStatusCode) {
+                $script:AwWindowBucket = $null
+                $script:AwAfkBucket    = $null
                 $script:AwBackoffUntil = $now.AddMinutes(2)
                 return $fallback
             }
@@ -1045,6 +1157,8 @@ function Query-AwWindowSummary {
         $events = @(Parse-AwQueryEvents -ResponseJson $respJson)
         return (Aggregate-AwEvents -Events $events -Config $Config)
     } catch {
+        $script:AwWindowBucket = $null
+        $script:AwAfkBucket    = $null
         $script:AwBackoffUntil = $now.AddMinutes(2)
         return $fallback
     }
@@ -1061,24 +1175,23 @@ function Get-ProbeContext {
 
     $lookback = [int]$Config.aiGuard.lookbackMinutes
     $awRecent = Query-AwWindowSummary -StartDt $Now.AddMinutes(-$lookback) -EndDt $Now -Config $Config
+    $hasAwCoverage = ($awRecent.Available -and $awRecent.HasCoverage)
 
-    $inLateNight = $Config.aiGuard.lateNightGuard.enabled -and (
-        Test-WithinStudyHours -StartHHMM $Config.aiGuard.lateNightGuard.start -EndHHMM $Config.aiGuard.lateNightGuard.end -Now $Now.LocalDateTime
-    )
+    $inLateNight = Test-LateNightGuardWindow -Config $Config -Now $Now
 
     $cardStyle = 'normal'
     $snoozeEscalated = ($script:ConsecutiveSnoozes -ge 2)
     if (-not [string]::IsNullOrWhiteSpace($ForcedCardStyle)) {
         $cardStyle = $ForcedCardStyle
     } elseif ($inLateNight -and $fgCat -eq 'ai' -and (
-        (-not $awRecent.Available) -or ($awRecent.AiMinutes -ge $Config.aiGuard.lateNightGuard.aiTriggerMinutes)
+        (-not $hasAwCoverage) -or ($awRecent.AiMinutes -ge $Config.aiGuard.lateNightGuard.aiTriggerMinutes)
     )) {
         $cardStyle = 'late_night_ai'
     } elseif ($snoozeEscalated) {
         $cardStyle = 'ai_warning'
     } elseif ($Config.aiGuard.enabled -and $fgCat -eq 'ai' -and (
-        ($awRecent.Available -and $awRecent.AiMinutes -ge $Config.aiGuard.warnThresholdMinutes) -or
-        (-not $awRecent.Available)
+        ($hasAwCoverage -and $awRecent.AiMinutes -ge $Config.aiGuard.warnThresholdMinutes) -or
+        (-not $hasAwCoverage)
     )) {
         $cardStyle = 'ai_warning'
     }
@@ -1090,11 +1203,14 @@ function Get-ProbeContext {
         ForegroundApp      = $fg.ProcessName
         ForegroundTitle    = $fg.Title
         ForegroundCat      = $fgCat
-        AwAvailable        = $awRecent.Available
+        AwAvailable        = $hasAwCoverage
         RecentAiMinutes    = $awRecent.AiMinutes
         SwitchCount        = $awRecent.SwitchCount
         LookbackMinutes    = $lookback
         TopAiApp           = $awRecent.TopAiApp
+        SnapshotGoal       = $Config.goal
+        SnapshotMode       = $Config.interval.mode
+        SnapshotInterval   = $script:CurrentIntervalMin
     }
 }
 
@@ -1150,9 +1266,9 @@ function Read-StretchlyProfile {
         LongDurMin   = 0
         IdleResetMin = 0
     }
-    if (-not (Test-Path $ConfigPath)) { return $res }
+    if (-not (Test-Path -LiteralPath $ConfigPath)) { return $res }
     try {
-        $raw = Get-Content -Path $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $raw = ConvertFrom-JsonSafe -Json (Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8)
         $mIntMs = [double](Get-Prop $raw 'microbreakInterval' 0)
         $mDurMs = [double](Get-Prop $raw 'microbreakDuration' 0)
         $bCount = [int](Get-Prop $raw 'breakInterval' 2)
@@ -1226,7 +1342,7 @@ if ($SelfTest) {
         $xamlMap = @{}
         foreach ($xamlName in @('StudyFocus.xaml', 'SettingsDialog.xaml', 'ReviewDialog.xaml')) {
             $xp = Join-Path $script:AppDir $xamlName
-            $xml = [xml](Get-Content -Path $xp -Raw -Encoding UTF8)
+            $xml = [xml](Get-Content -LiteralPath $xp -Raw -Encoding UTF8)
             $reader = [System.Xml.XmlNodeReader]::new($xml)
             $xamlMap[$xamlName] = [System.Windows.Markup.XamlReader]::Load($reader)
             $reader.Close()
@@ -1306,33 +1422,47 @@ if ($SelfTest) {
         $nestedAgg = Aggregate-AwEvents -Events $parsedNested -Config $defCfg
         if ($nestedAgg.AiMinutes -ne 20.0) { throw "nested AW AiMinutes mismatch: got $($nestedAgg.AiMinutes)" }
 
-        # 3b. Switch counting edge cases: A->B(1s)->A = 0, A->B(1s)->C = 1, A->Lock->B = 0
+        # 3b. Switch counting edge cases: A->B(1s)->A = 0, A->B(1s)->C = 1, A->Lock->B = 0, A->excised AFK gap(600s)->B = 0
         $swCase1 = @(
-            [pscustomobject]@{ duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
-            [pscustomobject]@{ duration = 1;  data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } },
-            [pscustomobject]@{ duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } }
+            [pscustomobject]@{ timestamp = '2026-12-10T10:00:00+08:00'; duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:01:00+08:00'; duration = 1;  data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:01:01+08:00'; duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } }
         )
         if ((Aggregate-AwEvents -Events $swCase1 -Config $defCfg).SwitchCount -ne 0) { throw 'switch flicker A->B(1s)->A should be 0' }
 
         $swCase2 = @(
-            [pscustomobject]@{ duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
-            [pscustomobject]@{ duration = 1;  data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } },
-            [pscustomobject]@{ duration = 60; data = [pscustomobject]@{ app = 'Antigravity.exe'; title = 'AG' } }
+            [pscustomobject]@{ timestamp = '2026-12-10T10:00:00+08:00'; duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:01:00+08:00'; duration = 1;  data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:01:01+08:00'; duration = 60; data = [pscustomobject]@{ app = 'Antigravity.exe'; title = 'AG' } }
         )
         if ((Aggregate-AwEvents -Events $swCase2 -Config $defCfg).SwitchCount -ne 1) { throw 'switch flicker A->B(1s)->C should be 1' }
 
         $swCase3 = @(
-            [pscustomobject]@{ duration = 60;  data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
-            [pscustomobject]@{ duration = 300; data = [pscustomobject]@{ app = 'LockApp.exe'; title = 'Windows 默认锁屏界面' } },
-            [pscustomobject]@{ duration = 60;  data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } }
+            [pscustomobject]@{ timestamp = '2026-12-10T10:00:00+08:00'; duration = 60;  data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:01:00+08:00'; duration = 300; data = [pscustomobject]@{ app = 'LockApp.exe'; title = 'Windows 默认锁屏界面' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:06:00+08:00'; duration = 60;  data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } }
         )
         if ((Aggregate-AwEvents -Events $swCase3 -Config $defCfg).SwitchCount -ne 0) { throw 'lock gap should break switch sequence' }
 
-        # 3c. Parking Lot add -> read -> complete by ID
+        $swCase4 = @(
+            [pscustomobject]@{ timestamp = '2026-12-10T10:00:00+08:00'; duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
+            [pscustomobject]@{ timestamp = '2026-12-10T10:15:00+08:00'; duration = 60; data = [pscustomobject]@{ app = 'msedge.exe'; title = 'Edge' } }
+        )
+        if ((Aggregate-AwEvents -Events $swCase4 -Config $defCfg).SwitchCount -ne 0) { throw 'excised AFK gap (>30s) should break switch sequence' }
+
+        # 3b2. Removing a keyword in user config must take effect (no hardcoded override) + ISO string preservation
+        $customCfg = Get-DefaultConfig
+        $customCfg.aiGuard.aiKeywords = @('antigravity')
+        if ((Test-EventCategory 'msedge.exe' '首页 - 知乎' $customCfg) -eq 'ai') { throw 'removed keyword should not stay hardcoded' }
+        if ((Test-EventCategory 'msedge.exe' 'Qwen Studio' $defCfg) -eq 'ai') { throw 'Qwen Studio in Edge should not match qwen4' }
+        if ((Normalize-TimeHHMM '9:05') -ne '09:05') { throw 'single-digit hour normalization failed' }
+
+        # 3c. Parking Lot add -> read -> complete by ID (including ISO-like text preservation!)
         $parkPath = Join-Path $tempDir 'parking-lot.jsonl'
-        $pk1 = Add-ParkingLotItem -Text '试一下 Qwen4 新量化参数' -Source 'popup' -Path $parkPath
+        $pk1 = Add-ParkingLotItem -Text '2026-12-31T23:59:00+08:00' -Source 'popup' -Path $parkPath
         $pk2 = Add-ParkingLotItem -Text '看 linux.do 那个帖子' -Source 'review' -Path $parkPath
-        if (@(Read-ParkingLotItems -OnlyOpen -Path $parkPath).Count -ne 2) { throw 'parking lot add failed' }
+        $openInit = @(Read-ParkingLotItems -OnlyOpen -Path $parkPath)
+        if ($openInit.Count -ne 2 -or $openInit[0].text -ne '2026-12-31T23:59:00+08:00') { throw 'parking lot ISO text preservation failed' }
         if (-not (Complete-ParkingLotItem -Id $pk1.id -Path $parkPath)) { throw 'parking lot complete failed' }
         $openAfter = @(Read-ParkingLotItems -OnlyOpen -Path $parkPath)
         if ($openAfter.Count -ne 1 -or $openAfter[0].id -ne $pk2.id) { throw 'parking lot state mismatch after complete' }
@@ -1429,6 +1559,7 @@ $script:StretchlyBreakActive = $false
 $script:StretchlyBreakStart  = $null
 $script:StretchlyProfile     = Read-StretchlyProfile
 $script:LastTickAt           = [DateTimeOffset]::Now
+$script:LastMonoTickMs       = [Environment]::TickCount64
 $script:LastLateNightCheckAt = [DateTimeOffset]::MinValue
 $script:ActiveProbeWindow    = $null
 $script:ActiveProbeId        = $null
@@ -1440,10 +1571,10 @@ $script:InResetCuePhase      = $false
 $script:ResetCueUntil        = $null
 $script:ResetRemainingSec    = 0.0
 $script:ParkTypingPaused     = $false
-$script:UrgeUnlockAt         = $null
+$script:UrgeUnlockMonoMs     = 0L
 $script:UrgeFocusedLabel     = ''
 $script:UrgeSnoozeLabel      = ''
-$script:ConsecutiveSnoozes   = 0
+$script:ConsecutiveSnoozes   = [int]$script:TodayStats.TrailingSnoozes
 $script:ParkingListIds       = @()
 $script:SettingsWindow       = $null
 $script:ReviewWindow         = $null
@@ -1501,7 +1632,7 @@ function Schedule-NextProbe {
 function Load-XamlWindow {
     param([string]$FileName)
     $path = Join-Path $script:AppDir $FileName
-    $xml  = [xml](Get-Content -Path $path -Raw -Encoding UTF8)
+    $xml  = [xml](Get-Content -LiteralPath $path -Raw -Encoding UTF8)
     $reader = [System.Xml.XmlNodeReader]::new($xml)
     try {
         return [System.Windows.Markup.XamlReader]::Load($reader)
@@ -1568,7 +1699,24 @@ function Update-TrayTooltip {
 
 #region Probe Popup UI
 
+function Save-UnsavedParkingDraft {
+    if ($null -eq $script:ActiveProbeWindow -or -not $script:InResetCuePhase) { return }
+    try {
+        $tb = $script:ActiveProbeWindow.FindName('TxtParkIdea')
+        if ($null -ne $tb -and -not [string]::IsNullOrWhiteSpace($tb.Text)) {
+            $null = Add-ParkingLotItem -Text $tb.Text -Source 'autosave'
+            $tb.Text = ''
+        }
+    } catch {
+        Write-ErrorLog "Autosave parking draft failed: $_"
+    }
+}
+
 function Close-ActiveProbe {
+    param([switch]$PreserveDraft)
+    if ($PreserveDraft) {
+        Save-UnsavedParkingDraft
+    }
     if ($null -ne $script:ActiveProbeWindow) {
         try {
             $script:ActiveProbeWindow.Close()
@@ -1578,10 +1726,12 @@ function Close-ActiveProbe {
     $script:ActiveProbeId      = $null
     $script:ActiveProbeContext = $null
     $script:PopupShownAt       = $null
+    $script:PopupRemainingSec  = 0.0
     $script:InResetCuePhase    = $false
     $script:ResetCueUntil      = $null
+    $script:ResetRemainingSec  = 0.0
     $script:ParkTypingPaused   = $false
-    $script:UrgeUnlockAt       = $null
+    $script:UrgeUnlockMonoMs   = 0L
 }
 
 function Submit-PopupParkIdea {
@@ -1596,12 +1746,15 @@ function Submit-PopupParkIdea {
     }
     try {
         $null = Add-ParkingLotItem -Text $val -Source 'popup'
-        Refresh-ReviewIfOpen
-        Close-ActiveProbe
     } catch {
         $txtErr.Text = "保存失败（草稿已保留）：$_"
         $txtErr.Visibility = 'Visible'
+        return
     }
+    # Clear draft & close once append succeeded; refresh Review independently so errors never cause duplicate saves
+    $txtBox.Text = ''
+    Close-ActiveProbe
+    try { Refresh-ReviewIfOpen } catch { Write-ErrorLog "Refresh-ReviewIfOpen failed after parking save: $_" }
 }
 
 function Complete-Probe {
@@ -1613,10 +1766,14 @@ function Complete-Probe {
     if ($null -eq $script:ActiveProbeId) { return }
 
     $pidToLog = $script:ActiveProbeId
+    $script:ActiveProbeId = $null
     $ctx      = $script:ActiveProbeContext
     $cStyle   = if ($null -ne $ctx) { $ctx.CardStyle } else { 'normal' }
     $fgApp    = if ($null -ne $ctx) { $ctx.ForegroundApp } else { '' }
     $recAi    = if ($null -ne $ctx -and $ctx.AwAvailable) { $ctx.RecentAiMinutes } else { -1 }
+    $logGoal  = if ($null -ne $ctx) { $ctx.SnapshotGoal } else { $script:Config.goal }
+    $logMode  = if ($null -ne $ctx) { $ctx.SnapshotMode } else { $script:Config.interval.mode }
+    $logInt   = if ($null -ne $ctx) { $ctx.SnapshotInterval } else { $script:CurrentIntervalMin }
 
     $newStreak = $script:TodayStats.Streak
     if ($Outcome -eq 'focused') {
@@ -1625,24 +1782,26 @@ function Complete-Probe {
     } elseif ($Outcome -in @('drifted', 'ai_rabbit_hole')) {
         $newStreak = 0
         $script:ConsecutiveSnoozes = 0
-    } elseif ($Outcome -eq 'flow_started') {
+    } elseif ($Outcome -in @('flow_started', 'late_night_stop')) {
         $script:ConsecutiveSnoozes = 0
     } elseif ($Outcome -eq 'snoozed') {
         $script:ConsecutiveSnoozes++
     }
 
-    Write-ProbeLog -ProbeId $pidToLog `
-                   -Outcome $Outcome `
-                   -IntervalMinutes $script:CurrentIntervalMin `
-                   -Mode $script:Config.interval.mode `
-                   -Goal $script:Config.goal `
-                   -StreakAfter $newStreak `
-                   -CardStyle $cStyle `
-                   -ForegroundApp $fgApp `
-                   -RecentAiMinutes $recAi
-
-    $script:TodayStats = Read-DailyStats
-    $script:ActiveProbeId = $null
+    try {
+        Write-ProbeLog -ProbeId $pidToLog `
+                       -Outcome $Outcome `
+                       -IntervalMinutes $logInt `
+                       -Mode $logMode `
+                       -Goal $logGoal `
+                       -StreakAfter $newStreak `
+                       -CardStyle $cStyle `
+                       -ForegroundApp $fgApp `
+                       -RecentAiMinutes $recAi
+        $script:TodayStats = Read-DailyStats
+    } catch {
+        Write-ErrorLog "Write-ProbeLog failed for $pidToLog ($Outcome): $_"
+    }
 
     if ($ShowResetCueFirst -and $null -ne $script:ActiveProbeWindow) {
         $win = $script:ActiveProbeWindow
@@ -1668,20 +1827,20 @@ function Complete-Probe {
 
         $script:InResetCuePhase   = $true
         $script:ParkTypingPaused  = $false
-        $script:UrgeUnlockAt      = $null
+        $script:UrgeUnlockMonoMs  = 0L
         $script:PopupShownAt      = [DateTimeOffset]::Now
         $script:ResetRemainingSec = 12.0
         $script:ResetCueUntil     = [DateTimeOffset]::Now.AddSeconds(12)
 
         Position-ProbeWindow -Window $win
         Schedule-NextProbe -OverrideMinutes $NextOverrideMin
-        Refresh-ReviewIfOpen
+        try { Refresh-ReviewIfOpen } catch { Write-ErrorLog "Refresh-ReviewIfOpen failed: $_" }
         return
     }
 
     Close-ActiveProbe
     Schedule-NextProbe -OverrideMinutes $NextOverrideMin
-    Refresh-ReviewIfOpen
+    try { Refresh-ReviewIfOpen } catch { Write-ErrorLog "Refresh-ReviewIfOpen failed: $_" }
 }
 
 function Position-ProbeWindow {
@@ -1692,11 +1851,11 @@ function Position-ProbeWindow {
     $h  = if ($Window.ActualHeight -gt 0) { $Window.ActualHeight } else { 240 }
 
     if ($script:Config.popup.mode -eq 'center') {
-        $Window.Left = $wa.Left + (($wa.Width - $w) / 2.0)
-        $Window.Top  = $wa.Top  + (($wa.Height - $h) / 2.0)
+        $Window.Left = [Math]::Max($wa.Left, $wa.Left + (($wa.Width - $w) / 2.0))
+        $Window.Top  = [Math]::Max($wa.Top,  $wa.Top  + (($wa.Height - $h) / 2.0))
     } else {
-        $Window.Left = $wa.Right - $w - 14
-        $Window.Top  = $wa.Bottom - $h - 14
+        $Window.Left = [Math]::Max($wa.Left, $wa.Right - $w - 14)
+        $Window.Top  = [Math]::Max($wa.Top,  $wa.Bottom - $h - 14)
     }
 }
 
@@ -1780,8 +1939,10 @@ function Show-ProbePopup {
         $borderAw.Visibility = 'Visible'
 
         if ($ctx.SnoozeEscalated) {
+            $uSecCfg = [int]$script:Config.aiGuard.urgeSurfingSeconds
+            $pausePhrase = if ($uSecCfg -gt 0) { "先停 $uSecCfg 秒想清楚。" } else { '诚实判断一下当下状态。' }
             $txtHeader.Text  = "连续推迟防逃避警示（已连推 $($ctx.ConsecutiveSnoozes) 次）"
-            $txtPrompt.Text  = "你已经连续推迟了 $($ctx.ConsecutiveSnoozes) 次，是不是正在逃避眼前的学习任务？先停 4 秒想清楚。"
+            $txtPrompt.Text  = "你已经连续推迟了 $($ctx.ConsecutiveSnoozes) 次，是不是正在逃避眼前的学习任务？$pausePhrase"
             $txtSubHint.Text = '如果想折腾的点子放不下，点右侧立刻停放到念头停机坪，先做 10 分钟正事。'
             $btnFocused.Content = '✓ 我真在学正事'
             $btnDrifted.Content = '⚠ 在逃避，拉回学习'
@@ -1825,7 +1986,7 @@ function Show-ProbePopup {
         $btnFlow.Visibility = 'Visible'
     }
 
-    # Urge Surfing Cooldown (ONLY for ai_warning & late_night_ai; never normal study cards)
+    # Urge Surfing Cooldown (monotonic TickCount64; ONLY for ai_warning & late_night_ai)
     $urgeSec = 0
     if ($ctx.CardStyle -in @('ai_warning', 'late_night_ai')) {
         $urgeSec = [int]$script:Config.aiGuard.urgeSurfingSeconds
@@ -1833,13 +1994,13 @@ function Show-ProbePopup {
     $script:UrgeFocusedLabel = [string]$btnFocused.Content
     $script:UrgeSnoozeLabel  = [string]$btnSnooze.Content
     if ($urgeSec -gt 0) {
-        $script:UrgeUnlockAt = [DateTimeOffset]::Now.AddSeconds($urgeSec)
+        $script:UrgeUnlockMonoMs = [Environment]::TickCount64 + ([int64]$urgeSec * 1000L)
         $btnFocused.IsEnabled = $false
         $btnSnooze.IsEnabled  = $false
         $btnFocused.Content   = "$($script:UrgeFocusedLabel) (${urgeSec}s)"
         $btnSnooze.Content    = "$($script:UrgeSnoozeLabel) (${urgeSec}s)"
     } else {
-        $script:UrgeUnlockAt = $null
+        $script:UrgeUnlockMonoMs = 0L
     }
 
     $cfgTimeout = [int]$script:Config.popup.timeoutSeconds
@@ -1868,18 +2029,21 @@ function Show-ProbePopup {
     $script:ParkTypingPaused   = $false
 
     $btnFocused.Add_Click({
-        if ($null -ne $script:UrgeUnlockAt -and [DateTimeOffset]::Now -lt $script:UrgeUnlockAt) { return }
-        Complete-Probe -Outcome 'focused'
+        if ($script:UrgeUnlockMonoMs -gt 0 -and [Environment]::TickCount64 -lt $script:UrgeUnlockMonoMs) { return }
+        $c = $script:ActiveProbeContext
+        $out = if ($null -ne $c -and $c.CardStyle -eq 'late_night_ai') { 'late_night_stop' } else { 'focused' }
+        Complete-Probe -Outcome $out
     })
 
     $btnDrifted.Add_Click({
         $c = $script:ActiveProbeContext
-        $out = if ($null -ne $c -and $c.CardStyle -in @('ai_warning', 'late_night_ai')) { 'ai_rabbit_hole' } else { 'drifted' }
+        $isAiContext = ($null -ne $c -and ($c.ForegroundCat -eq 'ai' -or ($c.CardStyle -in @('ai_warning', 'late_night_ai') -and -not $c.SnoozeEscalated)))
+        $out = if ($isAiContext) { 'ai_rabbit_hole' } else { 'drifted' }
         Complete-Probe -Outcome $out -ShowResetCueFirst
     })
 
     $btnSnooze.Add_Click({
-        if ($null -ne $script:UrgeUnlockAt -and [DateTimeOffset]::Now -lt $script:UrgeUnlockAt) { return }
+        if ($script:UrgeUnlockMonoMs -gt 0 -and [Environment]::TickCount64 -lt $script:UrgeUnlockMonoMs) { return }
         $c = $script:ActiveProbeContext
         $min = if ($null -ne $c -and $c.CardStyle -eq 'late_night_ai') { 10 } else { 5 }
         Complete-Probe -Outcome 'snoozed' -NextOverrideMin $min
@@ -1916,6 +2080,13 @@ function Show-ProbePopup {
         }
     })
 
+    $txtParkIdea.Add_LostKeyboardFocus({
+        param($s, $e)
+        if ([string]::IsNullOrWhiteSpace($s.Text)) {
+            $script:ParkTypingPaused = $false
+        }
+    })
+
     $txtParkIdea.Add_PreviewMouseDown({
         $script:ParkTypingPaused = $true
         $w = $script:ActiveProbeWindow
@@ -1948,25 +2119,36 @@ function Show-ProbePopup {
             $script:ActiveProbeId      = $null
             $script:ActiveProbeContext = $null
             $script:PopupShownAt       = $null
+            $script:PopupRemainingSec  = 0.0
             $script:InResetCuePhase    = $false
             $script:ResetCueUntil      = $null
+            $script:ResetRemainingSec  = 0.0
+            $script:ParkTypingPaused   = $false
+            $script:UrgeUnlockMonoMs   = 0L
 
             if ($null -ne $pendingId -and -not $wasReset -and -not $script:IsShuttingDown) {
                 $cs = if ($null -ne $ctxSnap) { $ctxSnap.CardStyle } else { 'normal' }
                 $fa = if ($null -ne $ctxSnap) { $ctxSnap.ForegroundApp } else { '' }
                 $ra = if ($null -ne $ctxSnap -and $ctxSnap.AwAvailable) { $ctxSnap.RecentAiMinutes } else { -1 }
-                Write-ProbeLog -ProbeId $pendingId `
-                               -Outcome 'unanswered' `
-                               -IntervalMinutes $script:CurrentIntervalMin `
-                               -Mode $script:Config.interval.mode `
-                               -Goal $script:Config.goal `
-                               -StreakAfter $script:TodayStats.Streak `
-                               -CardStyle $cs `
-                               -ForegroundApp $fa `
-                               -RecentAiMinutes $ra
-                $script:TodayStats = Read-DailyStats
+                $lg = if ($null -ne $ctxSnap) { $ctxSnap.SnapshotGoal } else { $script:Config.goal }
+                $lm = if ($null -ne $ctxSnap) { $ctxSnap.SnapshotMode } else { $script:Config.interval.mode }
+                $li = if ($null -ne $ctxSnap) { $ctxSnap.SnapshotInterval } else { $script:CurrentIntervalMin }
+                try {
+                    Write-ProbeLog -ProbeId $pendingId `
+                                   -Outcome 'unanswered' `
+                                   -IntervalMinutes $li `
+                                   -Mode $lm `
+                                   -Goal $lg `
+                                   -StreakAfter $script:TodayStats.Streak `
+                                   -CardStyle $cs `
+                                   -ForegroundApp $fa `
+                                   -RecentAiMinutes $ra
+                    $script:TodayStats = Read-DailyStats
+                } catch {
+                    Write-ErrorLog "Write-ProbeLog failed on close for ${pendingId}: $_"
+                }
                 Schedule-NextProbe
-                Refresh-ReviewIfOpen
+                try { Refresh-ReviewIfOpen } catch { }
             }
         }
     })
@@ -2038,6 +2220,15 @@ function Show-SettingsDialog {
         $sw = $script:SettingsWindow
         if ($null -eq $sw) { return }
 
+        $sStart = Normalize-TimeHHMM $sw.FindName('TxtStart').Text
+        $sEnd   = Normalize-TimeHHMM $sw.FindName('TxtEnd').Text
+        $lStart = Normalize-TimeHHMM $sw.FindName('TxtLateStart').Text
+        $lEnd   = Normalize-TimeHHMM $sw.FindName('TxtLateEnd').Text
+        if ($null -eq $sStart -or $null -eq $sEnd -or $null -eq $lStart -or $null -eq $lEnd) {
+            [System.Windows.MessageBox]::Show('时间格式无效，请填写如 08:00 或 23:00 的 24 小时制时间。', 'StudyFocus', 'OK', 'Warning') | Out-Null
+            return
+        }
+
         $newCfg = [ordered]@{
             schemaVersion        = 4
             goal                 = $sw.FindName('TxtGoal').Text.Trim()
@@ -2045,8 +2236,8 @@ function Show-SettingsDialog {
             aiResetCue           = $script:Config.aiResetCue
             recallPromptsEnabled = [bool]$sw.FindName('ChkRecall').IsChecked
             schedule      = [ordered]@{
-                start = $sw.FindName('TxtStart').Text.Trim()
-                end   = $sw.FindName('TxtEnd').Text.Trim()
+                start = $sStart
+                end   = $sEnd
             }
             interval      = [ordered]@{
                 mode         = if ($sw.FindName('RadFixed').IsChecked) { 'fixed' } else { 'variable' }
@@ -2075,8 +2266,8 @@ function Show-SettingsDialog {
                 aiKeywords           = $sw.FindName('TxtAiKeywords').Text.Trim()
                 lateNightGuard       = [ordered]@{
                     enabled          = [bool]$sw.FindName('ChkLateNight').IsChecked
-                    start            = $sw.FindName('TxtLateStart').Text.Trim()
-                    end              = $sw.FindName('TxtLateEnd').Text.Trim()
+                    start            = $lStart
+                    end              = $lEnd
                     aiTriggerMinutes = $sw.FindName('TxtLateMin').Text.Trim()
                 }
             }
@@ -2085,14 +2276,23 @@ function Show-SettingsDialog {
         try {
             Save-Config -Config $newCfg
             $script:Config = Load-Config
+            $script:AwWindowBucket = $null
+            $script:AwAfkBucket    = $null
             $script:AwBackoffUntil = [DateTimeOffset]::MinValue
-            Set-StartupEnabled -Enabled ([bool]$sw.FindName('ChkStartup').IsChecked)
             Schedule-NextProbe
-            Refresh-ReviewIfOpen
-            $sw.Close()
+            try { Refresh-ReviewIfOpen } catch { }
         } catch {
             [System.Windows.MessageBox]::Show("保存设置失败：$_", 'StudyFocus', 'OK', 'Error') | Out-Null
+            return
         }
+
+        try {
+            Set-StartupEnabled -Enabled ([bool]$sw.FindName('ChkStartup').IsChecked)
+        } catch {
+            [System.Windows.MessageBox]::Show("配置已保存，但更新开机自启注册表失败：$_", 'StudyFocus', 'OK', 'Warning') | Out-Null
+            return
+        }
+        $sw.Close()
     })
 
     $win.Add_Closed({ $script:SettingsWindow = $null })
@@ -2117,9 +2317,10 @@ function Populate-ReviewWindow {
         "下次抽查约在 $($script:NextProbeAt.LocalDateTime.ToString('HH:mm:ss'))（$($script:Config.interval.mode -eq 'variable' ? '微随机' : '固定')）$stTag"
     }
 
-    # Live ActivityWatch today summary
+    # Live ActivityWatch today summary (DST-safe midnight offset)
     $now = [DateTimeOffset]::Now
-    $todayStart = [DateTimeOffset]::new($now.LocalDateTime.Date, $now.Offset)
+    $midnightLocal = $now.LocalDateTime.Date
+    $todayStart = [DateTimeOffset]::new($midnightLocal, [System.TimeZoneInfo]::Local.GetUtcOffset($midnightLocal))
     $awToday  = Query-AwWindowSummary -StartDt $todayStart -EndDt $now -Config $script:Config
     $awRecent = Query-AwWindowSummary -StartDt $now.AddMinutes(-$script:Config.aiGuard.lookbackMinutes) -EndDt $now -Config $script:Config
 
@@ -2140,7 +2341,10 @@ function Populate-ReviewWindow {
     $Win.FindName('TxtStreakLine').Text  = "连专注 $($s.Streak) 次（最长 $($s.BestStreak)）"
     $Win.FindName('TxtOtherCount').Text  = "$($s.Unanswered) / $($s.Snoozed)"
     $Win.FindName('TxtFlowCount').Text   = "深度心流：$($s.FlowCount) 次"
-    $Win.FindName('TxtQuickGoal').Text   = $script:Config.goal
+    $tbGoal = $Win.FindName('TxtQuickGoal')
+    if (-not $tbGoal.IsKeyboardFocusWithin) {
+        $tbGoal.Text = $script:Config.goal
+    }
 
     $hourlyText = '今天还没有已作答记录。'
     if ($s.Hourly.Count -gt 0) {
@@ -2160,7 +2364,8 @@ function Populate-ReviewWindow {
     $ids = [System.Collections.Generic.List[string]]::new()
     for ($i = $openParks.Count - 1; $i -ge 0; $i--) {
         $pk = $openParks[$i]
-        $pt = ([DateTimeOffset]::Parse([string](Get-Prop $pk 'ts' ''))).LocalDateTime.ToString('MM-dd HH:mm')
+        $pdt = [DateTimeOffset]::MinValue
+        $pt = if (TryParse-IsoTimestamp -Text ([string](Get-Prop $pk 'ts' '')) -Result ([ref]$pdt)) { $pdt.LocalDateTime.ToString('MM-dd HH:mm') } else { '--:--' }
         $tx = [string](Get-Prop $pk 'text' '')
         [void]$lstPark.Items.Add("[$pt]  $tx")
         $ids.Add([string](Get-Prop $pk 'id' ''))
@@ -2171,16 +2376,18 @@ function Populate-ReviewWindow {
     $lst = $Win.FindName('LstEvents')
     $lst.Items.Clear()
     $labelMap = @{
-        'focused'        = '✓ 专注学习中'
-        'drifted'        = '↺ 走神已拉回'
-        'ai_rabbit_hole' = '⚠ 掉进 AI 折腾坑已拉回'
-        'snoozed'        = '⏱ 推迟稍后提醒'
-        'unanswered'     = '· 未作答自动收起'
-        'flow_started'   = '🌊 开启 20m 心流'
+        'focused'         = '✓ 专注学习中'
+        'drifted'         = '↺ 走神已拉回'
+        'ai_rabbit_hole'  = '⚠ 掉进 AI 折腾坑已拉回'
+        'snoozed'         = '⏱ 推迟稍后提醒'
+        'unanswered'      = '· 未作答自动收起'
+        'flow_started'    = '🌊 开启 20m 心流'
+        'late_night_stop' = '🌙 深夜收手休息'
     }
     for ($i = $s.Events.Count - 1; $i -ge 0; $i--) {
         $ev = $s.Events[$i]
-        $t  = ([DateTimeOffset]::Parse([string](Get-Prop $ev 'ts' ''))).LocalDateTime.ToString('HH:mm:ss')
+        $edt = [DateTimeOffset]::MinValue
+        $t = if (TryParse-IsoTimestamp -Text ([string](Get-Prop $ev 'ts' '')) -Result ([ref]$edt)) { $edt.LocalDateTime.ToString('HH:mm:ss') } else { '--:--:--' }
         $oc = [string](Get-Prop $ev 'outcome' '')
         $lb = if ($labelMap.ContainsKey($oc)) { $labelMap[$oc] } else { $oc }
         $fg = [string](Get-Prop $ev 'foregroundApp' '')
@@ -2207,7 +2414,6 @@ function Show-ReviewDialog {
     }
 
     $win = Load-XamlWindow -FileName 'ReviewDialog.xaml'
-    $script:ReviewWindow = $win
     Populate-ReviewWindow -Win $win
 
     $win.FindName('BtnProbeNow').Add_Click({
@@ -2217,8 +2423,10 @@ function Show-ReviewDialog {
     $win.FindName('BtnUpdateGoal').Add_Click({
         $rw = $script:ReviewWindow
         if ($null -eq $rw) { return }
-        $script:Config.goal = $rw.FindName('TxtQuickGoal').Text.Trim()
+        $tb = $rw.FindName('TxtQuickGoal')
+        $script:Config.goal = $tb.Text.Trim()
         Save-Config -Config $script:Config
+        $tb.Text = $script:Config.goal
         Populate-ReviewWindow -Win $rw
     })
 
@@ -2258,7 +2466,7 @@ function Show-ReviewDialog {
     })
 
     $win.FindName('BtnOpenLogs').Add_Click({
-        if (-not (Test-Path $script:DataDir)) { New-Item -ItemType Directory -Path $script:DataDir -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $script:DataDir)) { New-Item -ItemType Directory -Path $script:DataDir -Force | Out-Null }
         Start-Process explorer.exe -ArgumentList $script:DataDir
     })
 
@@ -2267,6 +2475,8 @@ function Show-ReviewDialog {
     })
     $win.Add_Closed({ $script:ReviewWindow = $null })
 
+    # Publish cached handle only after initialization succeeds
+    $script:ReviewWindow = $win
     $win.Show()
     Bring-WindowToFront -Window $win
     if ($FocusParkingInput) { [void]$win.FindName('TxtReviewParkInput').Focus() }
@@ -2351,6 +2561,10 @@ try {
         $script:PausedUntil = $null
         $script:QuietUntil = [DateTimeOffset]::Now.AddMinutes(20)
         $script:MiPauseToggle.Text = '手动暂停提醒'
+        if ($null -ne $script:ActiveProbeWindow) {
+            $script:ActiveProbeId = $null
+            Close-ActiveProbe -PreserveDraft
+        }
         Update-TrayTooltip
         Refresh-ReviewIfOpen
     })
@@ -2360,6 +2574,10 @@ try {
         $script:QuietUntil = $null
         $script:PausedUntil = [DateTimeOffset]::Now.AddMinutes(30)
         $script:MiPauseToggle.Text = '恢复提醒'
+        if ($null -ne $script:ActiveProbeWindow) {
+            $script:ActiveProbeId = $null
+            Close-ActiveProbe -PreserveDraft
+        }
         Update-TrayTooltip
         Refresh-ReviewIfOpen
     })
@@ -2369,6 +2587,10 @@ try {
         $script:QuietUntil = $null
         $script:PausedUntil = [DateTimeOffset]::Now.AddMinutes(60)
         $script:MiPauseToggle.Text = '恢复提醒'
+        if ($null -ne $script:ActiveProbeWindow) {
+            $script:ActiveProbeId = $null
+            Close-ActiveProbe -PreserveDraft
+        }
         Update-TrayTooltip
         Refresh-ReviewIfOpen
     })
@@ -2383,6 +2605,10 @@ try {
             $script:IsIndefinitelyPaused = $true
             $script:PausedUntil = $null
             $script:MiPauseToggle.Text = '恢复提醒'
+            if ($null -ne $script:ActiveProbeWindow) {
+                $script:ActiveProbeId = $null
+                Close-ActiveProbe -PreserveDraft
+            }
             Update-TrayTooltip
         }
         Refresh-ReviewIfOpen
@@ -2431,47 +2657,67 @@ try {
             Refresh-ReviewIfOpen
         }
 
-        # 3. Sleep/hibernate or clock jump detection (>2 min gap between 1s ticks)
-        $tickGap = ($now - $script:LastTickAt).TotalSeconds
+        # 3. Sleep/hibernate or wall-clock jump detection (monotonic TickCount64 for elapsed step)
+        $nowMonoMs = [Environment]::TickCount64
+        $monoStepSec = [Math]::Max(0.0, ($nowMonoMs - $script:LastMonoTickMs) / 1000.0)
+        $script:LastMonoTickMs = $nowMonoMs
+
+        $wallGap = ($now - $script:LastTickAt).TotalSeconds
         $script:LastTickAt = $now
-        if ($tickGap -gt 120 -or $tickGap -lt -30) {
+        if ($wallGap -lt -30) {
+            # Wall clock rolled backward: pull NextProbeAt back cleanly to avoid 1h+ delay
+            if ($null -eq $script:ActiveProbeWindow) {
+                Schedule-NextProbe -From $now
+            }
+        } elseif ($wallGap -gt 120) {
             if ($null -eq $script:ActiveProbeWindow -and $now -ge $script:NextProbeAt) {
                 Schedule-NextProbe -From $now
             }
         }
 
-        # 3b. Stretchly break lifecycle sync (yield active card on break start; phase-reset timer on break end)
+        # 3b. Stretchly break lifecycle sync (preserve pending deadline & autosave unsaved parking draft)
         if ($script:Config.suppressDuringStretchly) {
             $stVisible = [StudyFocusNative]::IsStretchlyBreakVisible()
             if ($stVisible -and -not $script:StretchlyBreakActive) {
                 $script:StretchlyBreakActive = $true
                 $script:StretchlyBreakStart  = $now
                 if ($null -ne $script:ActiveProbeWindow) {
-                    # Yield immediately to Stretchly without recording unanswered
+                    # Yield immediately to Stretchly without recording unanswered, preserving any typed draft
                     $script:ActiveProbeId = $null
-                    Close-ActiveProbe
+                    Close-ActiveProbe -PreserveDraft
                 }
                 Update-TrayTooltip
-                Refresh-ReviewIfOpen
+                try { Refresh-ReviewIfOpen } catch { }
                 return
             } elseif (-not $stVisible -and $script:StretchlyBreakActive) {
                 $breakSec = if ($null -ne $script:StretchlyBreakStart) { ($now - $script:StretchlyBreakStart).TotalSeconds } else { 0 }
                 $script:StretchlyBreakActive = $false
                 $script:StretchlyBreakStart  = $null
-                # Reset StudyFocus phase after a real Stretchly break (>= 10s) so prompts land cleanly mid-block instead of post-break ambush
+                # Preserve pending deadline across breaks so long intervals aren't starved; only apply a short 2m grace if due/imminent
                 if ($breakSec -ge 10) {
                     $script:WasSuppressed = $false
-                    Schedule-NextProbe -From $now
+                    if ($script:NextProbeAt -lt $now.AddMinutes(2)) {
+                        $script:NextProbeAt = $now.AddMinutes(2)
+                    }
                 }
                 Update-TrayTooltip
-                Refresh-ReviewIfOpen
+                try { Refresh-ReviewIfOpen } catch { }
                 return
             }
         }
 
         # 4. Handle active popup urge-surfing cooldown, hover-paused countdown, and reset cue timeout
         if ($null -ne $script:ActiveProbeWindow) {
-            $stepSec = [Math]::Clamp($tickGap, 0.0, 2.0)
+            # Yield active probe if user switched to fullscreen while card was open
+            if ($script:Config.suppressDuringFullscreen -and -not $script:InResetCuePhase -and [StudyFocusNative]::IsFullscreenForeground($PID)) {
+                $script:ActiveProbeId = $null
+                Close-ActiveProbe -PreserveDraft
+                if ($script:NextProbeAt -lt $now.AddMinutes(2)) { $script:NextProbeAt = $now.AddMinutes(2) }
+                Update-TrayTooltip
+                return
+            }
+
+            $stepSec = [Math]::Clamp($monoStepSec, 0.0, 2.0)
             $isHover = [bool]$script:ActiveProbeWindow.IsMouseOver
 
             if ($script:InResetCuePhase) {
@@ -2493,19 +2739,19 @@ try {
                     $script:ActiveProbeWindow.FindName('BarProgress').Width = [Math]::Max(0, 395.0 * ($script:ResetRemainingSec / 12.0))
                 }
             } else {
-                # Urge Surfing button unlock countdown (always ticks even while hovering)
-                if ($null -ne $script:UrgeUnlockAt) {
-                    $uRem = ($script:UrgeUnlockAt - $now).TotalSeconds
+                # Urge Surfing button unlock countdown (monotonic TickCount64, always ticks even while hovering)
+                if ($script:UrgeUnlockMonoMs -gt 0) {
+                    $uRemMs = $script:UrgeUnlockMonoMs - $nowMonoMs
                     $bf = $script:ActiveProbeWindow.FindName('BtnFocused')
                     $bs = $script:ActiveProbeWindow.FindName('BtnSnooze')
-                    if ($uRem -le 0) {
-                        $script:UrgeUnlockAt = $null
+                    if ($uRemMs -le 0) {
+                        $script:UrgeUnlockMonoMs = 0L
                         $bf.IsEnabled = $true
                         $bs.IsEnabled = $true
                         $bf.Content   = $script:UrgeFocusedLabel
                         $bs.Content   = $script:UrgeSnoozeLabel
                     } else {
-                        $uSec = [int][Math]::Ceiling($uRem)
+                        $uSec = [int][Math]::Ceiling($uRemMs / 1000.0)
                         $bf.Content = "$($script:UrgeFocusedLabel) (${uSec}s)"
                         $bs.Content = "$($script:UrgeSnoozeLabel) (${uSec}s)"
                     }

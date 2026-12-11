@@ -249,12 +249,14 @@
                                        Foreground="#94A3B8"
                                        FontSize="11"
                                        Margin="0,0,0,3"/>
-                            <TextBlock x:Name="TxtResetCue"
-                                       Text="把手机屏幕扣下，关掉无关标签页，回到眼前这一页/这一题，只完成下一个最小动作。"
-                                       Foreground="#F8FAFC"
-                                       FontSize="12.5"
-                                       TextWrapping="Wrap"
-                                       LineHeight="19"/>
+                            <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
+                                <TextBlock x:Name="TxtResetCue"
+                                           Text="把手机屏幕扣下，关掉无关标签页，回到眼前这一页/这一题，只完成下一个最小动作。"
+                                           Foreground="#F8FAFC"
+                                           FontSize="12.5"
+                                           TextWrapping="Wrap"
+                                           LineHeight="19"/>
+                            </ScrollViewer>
                         </StackPanel>
                     </Border>
 

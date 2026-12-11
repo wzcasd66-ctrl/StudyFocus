@@ -19,7 +19,7 @@ Else
     pwshPath = "pwsh.exe"
 End If
 
-cmd = """" & pwshPath & """ -NoProfile -STA -WindowStyle Hidden -File """ & scriptPath & """"
+cmd = """" & pwshPath & """ -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File """ & scriptPath & """"
 
 On Error Resume Next
 shell.Run cmd, 0, False
