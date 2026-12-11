@@ -1291,6 +1291,44 @@ function Read-StretchlyProfile {
     }
 }
 
+$script:PromptDecks = @{}
+
+function Get-NonRepeatingItem {
+    param(
+        [string]$DeckName,
+        [string[]]$Pool
+    )
+    if ($null -eq $Pool -or $Pool.Count -eq 0) { return '' }
+    if ($Pool.Count -eq 1) { return $Pool[0] }
+
+    if (-not $script:PromptDecks.ContainsKey($DeckName)) {
+        $script:PromptDecks[$DeckName] = @{
+            Queue = [System.Collections.Generic.Queue[string]]::new()
+            Last  = ''
+            Sig   = ''
+        }
+    }
+    $deck = $script:PromptDecks[$DeckName]
+    $sig  = "$($Pool.Count)|$($Pool[0])|$($Pool[$Pool.Count - 1])"
+    if ($deck.Sig -ne $sig -or $deck.Queue.Count -eq 0) {
+        $shuffled = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in ($Pool | Get-Random -Count $Pool.Count)) {
+            $shuffled.Add([string]$item)
+        }
+        # Avoid repeating the exact last shown prompt across reshuffle boundary
+        if ($shuffled.Count -gt 1 -and $shuffled[0] -eq $deck.Last) {
+            $tmp = $shuffled[0]
+            $shuffled[0] = $shuffled[$shuffled.Count - 1]
+            $shuffled[$shuffled.Count - 1] = $tmp
+        }
+        $deck.Queue = [System.Collections.Generic.Queue[string]]::new($shuffled)
+        $deck.Sig   = $sig
+    }
+    $next = $deck.Queue.Dequeue()
+    $deck.Last = $next
+    return $next
+}
+
 function Get-SuppressionReason {
     param($Config, [DateTimeOffset]$Now = [DateTimeOffset]::Now)
     if ($script:IsIndefinitelyPaused) { return '手动暂停中' }
@@ -1467,6 +1505,18 @@ if ($SelfTest) {
         $openAfter = @(Read-ParkingLotItems -OnlyOpen -Path $parkPath)
         if ($openAfter.Count -ne 1 -or $openAfter[0].id -ne $pk2.id) { throw 'parking lot state mismatch after complete' }
 
+        # 3c2. Shuffle-bag prompt picker never repeats within a cycle or across reshuffle boundary
+        $samplePool = @('P1', 'P2', 'P3', 'P4')
+        $seenCycle = [System.Collections.Generic.HashSet[string]]::new()
+        $prevPicked = ''
+        for ($k = 0; $k -lt 8; $k++) {
+            $pick = Get-NonRepeatingItem -DeckName 'selftest_deck' -Pool $samplePool
+            if ($pick -eq $prevPicked) { throw "shuffle-bag repeated consecutively: $pick" }
+            if ($k -lt 4) { [void]$seenCycle.Add($pick) }
+            $prevPicked = $pick
+        }
+        if ($seenCycle.Count -ne 4) { throw 'shuffle-bag did not cover full pool before reshuffling' }
+
         # 3d. Stretchly profile parser (read-only)
         $stMockPath = Join-Path $tempDir 'stretchly-config.json'
         '{"microbreakInterval":1500000,"microbreakDuration":30000,"breakInterval":2,"breakDuration":300000,"naturalBreaksInactivityResetTime":300000}' | Set-Content -Path $stMockPath -Encoding UTF8
@@ -1589,30 +1639,97 @@ $script:ForceInitialProbe    = ($TestNow -or $TriggerNow)
 $script:Prompts = @(
     '过去这几分钟，你在推进眼前的学习目标吗？',
     '停一秒自查：现在做的事，是主动学习还是惯性分心？',
-    '你的注意力还在书页/题目/代码上，还是飘走了？',
+    '你的注意力还在书页、题目或笔记上，还是已经飘走了？',
     '如果现在有人拍下你的屏幕，它符合你此刻的学习计划吗？',
-    '做个元认知检查：刚才是在深度思考，还是在切网页/刷手机？',
-    '保持节奏：当前这一小块学习任务，离完成还差哪一步？'
+    '做个元认知检查：刚才是在深度思考，还是在切网页、刷手机？',
+    '保持节奏：当前这一小块学习任务，离完成还差哪一步？',
+    '问自己一句：接下来这 10 分钟，我只攻克哪一个具体小点？',
+    '眼前的窗口，是在帮你涨分，还是在偷偷吃掉复习时间？',
+    '检查一下手头状态：有没有因为遇到一道难题，就下意识逃去干别的？',
+    '先别管全局进度，把眼前这一页或这一题啃完就是胜利。',
+    '如果今天只剩最后 30 分钟学习，你会把时间花在现在这件事上吗？',
+    '注意一下呼吸和坐姿：放松肩膀，把视线拉回当前任务。',
+    '别让“顺手查一下”演变成半小时的漫游，立刻回到主线。',
+    '刚才那 10 分钟，你的产出是什么？（看完一节 / 刷完 10 张卡 / 搞懂一道错题）',
+    '难啃的地方往往最提分——别切窗口，试着再多盯它 3 分钟。',
+    '此刻的大脑是在“输入消化”，还是在“刷信息求安慰”？',
+    '把手机翻面扣在伸手够不到的地方，专注打完下一局 10 分钟。',
+    '进度条不会自己往前走：聚焦眼前唯一一件正在做的事。'
 )
 
 $script:RecallPrompts = @(
     '3 秒主动回忆：刚才看/学的内容里，最核心的一句话或下一步动作是什么？',
     '费曼微检：如果现在要给同学用 1 句话讲清楚手头这个知识点，你怎么说？',
-    '深度学习自查：刚才是在被动扫字，还是在主动回忆、推导或做题？'
+    '深度学习自查：刚才是在被动扫字，还是在主动回忆、推导或做题？',
+    '闭眼 3 秒检索：不看屏幕或书本，刚学的那条公式/结论你能默出来吗？',
+    '抓重点练习：如果这块内容考一道大题，最容易挖坑的地方在哪？',
+    '错题雷达：刚才有没有一晃而过、其实“似懂非懂”的步骤？标记出来再走。',
+    '建立连接：刚才学的新知识点，和之前哪一章的概念能串在一起？',
+    '输出倒逼输入：试着用自己话总结刚才 10 分钟学到的 1 个关键区分点。',
+    '检验真懂：把答案盖住，下一道同类型题你现在能独立写出第一步吗？',
+    '区分“看懂了”和“会做了”：眼过千遍不如自己动笔推一遍。',
+    '给知识打标签：刚看的内容属于“核心高频考点”，还是“顺带了解”？',
+    '主动提问：关于手头这一小节，你现在能提出一个什么“为什么”？'
 )
 
 $script:AiWarningPrompts = @(
-    '你现在是在用 AI 推进毕业设计 / 课程学习，还是又在折腾模型、插件或小玩具？',
-    '警惕“伪勤奋”：眼前这个 AI 折腾，是今天必须完成的学习任务，还是多巴胺上头？',
+    '你现在是在用 AI 推进核心学习目标，还是又在折腾模型、插件或小玩具？',
+    '警惕“伪勤奋”：眼前这个 AI 折腾，是今天必须完成的任务，还是多巴胺上头？',
     '停一下：如果现在先切回 Anki 或课程材料，接下来的 10 分钟你能推进哪一步？',
-    '折腾工具的感觉很爽，但它替代不了真正的复习和做题——现在要拉回来了吗？'
+    '折腾工具的感觉很爽，但它替代不了真正的复习和做题——现在要拉回来了吗？',
+    'AI 新模型和脚本永远折腾不完，但每天精力最黄金的复习时间只有这几小时。',
+    '诚实回答：如果现在把眼前这个终端/社区关掉，今天真的会有什么损失吗？',
+    '“先调好工具再学习”是最精致的拖延借口——把想法停进停机坪，先学 10 分钟！',
+    '你的大脑正在享受“发 Prompt → 立刻出结果”的抽卡快感，别被它劫持了节奏。',
+    '刷帖子、调参数、配环境都不会帮你上岸；真正能涨分的是切回眼前的复习任务。',
+    '这个折腾点子如果真的重要，记进「念头停机坪」放到学完之后再玩也不迟。',
+    '问自己：我是在“使用工具学习”，还是在“伺候工具本身”？',
+    '过去这十几分钟的 AI/社区停留，离你写下的学习目标更近了一毫米吗？',
+    '越是复习遇到阻力，越容易手滑点开 AI 或知乎找轻松感——察觉到就立刻拉回。',
+    '先别优化工作流了，用现有最朴素的方法把今天要背的卡/要做的题推进一格。',
+    '每次“再改最后一行/再看最后一个帖子”，回头一看就是 40 分钟没了。',
+    '把好奇心先寄存在停机坪里：现在的主线任务比这个技术玩具重要得多。',
+    '多巴胺骗你觉得“我在学前沿技术”，但你心里清楚现在真正该干的是什么。',
+    '给自己一个干脆的切换：点右侧停放念头，深呼吸，切回学习窗口只做第一步。'
+)
+
+$script:SnoozePrompts = @(
+    '你已经连续推迟了 {n} 次，是不是正在逃避眼前的学习任务？{pause}',
+    '连续第 {n} 次推迟提醒了——“再过 5 分钟就开始”往往是最容易上瘾的拖延循环。{pause}',
+    '已经连推 {n} 次了：承认此刻有点不想动没关系，但别靠无限推迟麻痹自己。{pause}',
+    '第 {n} 次推迟警告：拖着不开始并不会让任务变简单，反而会持续消耗你的内疚感。{pause}',
+    '你连续按了 {n} 次推迟——试着别等“准备好”，只花 2 分钟翻开第一页就行。{pause}',
+    '已经推迟 {n} 轮了，如果心里挂着别的想法，不如直接扔进念头停机坪再开工。{pause}',
+    '连推 {n} 次说明当前阻力偏高：把任务拆小到“只做 1 道题 / 5 张卡”再启动吧。{pause}',
+    '连续推迟 {n} 次了：停下来诚实判断，现在是真有急事，还是在逃避开始？{pause}'
+)
+
+$script:LateNightPrompts = @(
+    '已经 {time} 了，别再折腾新模型或小脚本，把想法停放到停机坪，明早再弄。',
+    '现在已经 {time}，熬夜调 AI 工具换来的兴奋感，明天一整天都要用记忆力和专注力还债。',
+    '深夜 {time} 意志力最低，最容易“再试一次”就拖到凌晨一点——现在收手最赚。',
+    '已经 {time} 了：今天学到的知识需要充足睡眠来巩固，别让深夜折腾毁掉明天的复习。',
+    '{time} 深夜守卫提醒：这个点子记进停机坪绝对丢不了，明早头脑清醒时 5 分钟就能搞定。',
+    '都 {time} 了，立刻停下当前这轮折腾，合上工具去洗漱睡觉，明早你会感谢现在的自己。',
+    '现在 {time}：深夜写出来的东西往往越调越乱，把念头存档，给大脑按暂停键吧。',
+    '已经 {time}，别跟睡意较劲了——把最后的想法留在停机坪，今晚到此为止。'
 )
 
 $script:SubHints = @(
     '诚实记录比追求 100% 更有用，察觉走神本身就在训练专注力。',
     '不需要自责，只需在 1 秒内诚实判断并回到当下。',
     '固定休息交给 Stretchly，这里只帮你守住学习注意力。',
-    '如果正在深度阅读无需操作，卡片会自动温和收起。'
+    '鼠标移到卡片上会自动暂停倒计时；正在深度阅读无需操作，它会自动温和收起。',
+    '大脑容不得未完成的念头：突然冒出的 AI 想法先扔进「念头停机坪」，学完再玩。',
+    '频繁切窗会留下“注意力残留”，单任务坚持 10 分钟效率远高于来回切换。',
+    '启动最难的永远是前 2 分钟：只承诺做下一个最小动作，状态自然会跟上。',
+    '觉得某章很枯燥想逃走时，先做 1 道小题或写 1 行摘要，把被动看书变为主动输出。',
+    '把模糊的“今天要复习”改写成具体的下一步最小动作，双击托盘随时可更新。',
+    '网页 AI Chat 答疑已自动归入学习，放心用于查漏补缺和概念追问。',
+    '连续专注 3 次后会自动解锁「深度心流 20m」按钮，保护你的沉浸状态。',
+    '真正的掌控感不是从不走神，而是每次走神都能在几分钟内温和拉回。',
+    '卡壳超过 5 分钟可以先记下疑问继续往下推，别让一个死角把你逼去刷网页。',
+    '右键托盘图标随时可以打开复盘，看看今天哪个时段最容易掉坑。'
 )
 
 function Schedule-NextProbe {
@@ -1921,8 +2038,9 @@ function Show-ProbePopup {
         $borderAw.Visibility    = 'Visible'
 
         $timeNowStr = (Get-Date).ToString('HH:mm')
-        $txtPrompt.Text  = "已经 $timeNowStr 了，别再折腾新模型或小脚本，把想法停放到停机坪，明早再弄。"
-        $txtSubHint.Text = '深夜意志力最低，最容易一调就到凌晨 1 点。'
+        $lnTpl = Get-NonRepeatingItem -DeckName 'late_night' -Pool $script:LateNightPrompts
+        $txtPrompt.Text  = $lnTpl.Replace('{time}', $timeNowStr)
+        $txtSubHint.Text = '深夜意志力最低，最容易一调就到凌晨 1 点；点右侧可先停放想法再去睡。'
         $btnFocused.Content = '好，准备收手休息'
         $btnFocused.Background = Convert-Brush '#E11D48'
         $btnDrifted.Content = '⚠ 掉进深夜坑，停放想法'
@@ -1942,13 +2060,14 @@ function Show-ProbePopup {
             $uSecCfg = [int]$script:Config.aiGuard.urgeSurfingSeconds
             $pausePhrase = if ($uSecCfg -gt 0) { "先停 $uSecCfg 秒想清楚。" } else { '诚实判断一下当下状态。' }
             $txtHeader.Text  = "连续推迟防逃避警示（已连推 $($ctx.ConsecutiveSnoozes) 次）"
-            $txtPrompt.Text  = "你已经连续推迟了 $($ctx.ConsecutiveSnoozes) 次，是不是正在逃避眼前的学习任务？$pausePhrase"
+            $snTpl = Get-NonRepeatingItem -DeckName 'snooze' -Pool $script:SnoozePrompts
+            $txtPrompt.Text  = $snTpl.Replace('{n}', [string]$ctx.ConsecutiveSnoozes).Replace('{pause}', $pausePhrase)
             $txtSubHint.Text = '如果想折腾的点子放不下，点右侧立刻停放到念头停机坪，先做 10 分钟正事。'
             $btnFocused.Content = '✓ 我真在学正事'
             $btnDrifted.Content = '⚠ 在逃避，拉回学习'
         } else {
             $txtHeader.Text  = 'AI Vibe / 分心防沉迷'
-            $txtPrompt.Text  = ($script:AiWarningPrompts | Get-Random)
+            $txtPrompt.Text  = Get-NonRepeatingItem -DeckName 'ai_warning' -Pool $script:AiWarningPrompts
             $txtSubHint.Text = '网页 AI Chat 与白名单窗口会自动归类为学习；若此刻上头了，点右侧立刻停放念头切回学习。'
             $btnFocused.Content = '✓ 正经用 AI 学正事'
             $btnDrifted.Content = '⚠ 掉进 AI 坑，切回学习'
@@ -1958,8 +2077,8 @@ function Show-ProbePopup {
         if ($script:Config.recallPromptsEnabled) {
             $pool += $script:RecallPrompts
         }
-        $txtPrompt.Text  = ($pool | Get-Random)
-        $txtSubHint.Text = ($script:SubHints | Get-Random)
+        $txtPrompt.Text  = Get-NonRepeatingItem -DeckName 'normal' -Pool $pool
+        $txtSubHint.Text = Get-NonRepeatingItem -DeckName 'subhint' -Pool $script:SubHints
 
         $fragTh = [int]$script:Config.aiGuard.fragmentationThreshold
         if ($ctx.AwAvailable -and $ctx.SwitchCount -ge $fragTh) {
