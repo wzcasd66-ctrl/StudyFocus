@@ -110,6 +110,7 @@ public static class StudyFocusNative
     private const int GWL_STYLE = -16;
     private const uint WS_CAPTION = 0x00C00000;
     private const uint WS_THICKFRAME = 0x00040000;
+    private const int SW_RESTORE = 9;
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -118,6 +119,15 @@ public static class StudyFocusNative
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -304,6 +314,55 @@ public static class StudyFocusNative
 
         return coversMonitor;
     }
+
+    public static string BringStudyAppToFront(string[] processNames)
+    {
+        if (processNames == null || processNames.Length == 0) return "";
+        foreach (string rawName in processNames)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) continue;
+            string name = rawName.Trim();
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                name = name.Substring(0, name.Length - 4);
+            }
+            if (name.Length == 0) continue;
+
+            HashSet<uint> pids = new HashSet<uint>();
+            Process[] procs = Process.GetProcessesByName(name);
+            foreach (Process p in procs)
+            {
+                pids.Add((uint)p.Id);
+                p.Dispose();
+            }
+            if (pids.Count == 0) continue;
+
+            IntPtr targetHwnd = IntPtr.Zero;
+            EnumWindows((hwnd, lParam) =>
+            {
+                uint pid;
+                GetWindowThreadProcessId(hwnd, out pid);
+                if (!pids.Contains(pid)) return true;
+                if (!IsWindowVisible(hwnd)) return true;
+                RECT r;
+                if (IsIconic(hwnd) || (GetWindowRect(hwnd, out r) && (r.Right - r.Left) >= 200 && (r.Bottom - r.Top) >= 120))
+                {
+                    targetHwnd = hwnd;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (targetHwnd != IntPtr.Zero)
+            {
+                if (IsIconic(targetHwnd)) { ShowWindow(targetHwnd, SW_RESTORE); }
+                BringWindowToTop(targetHwnd);
+                SetForegroundWindow(targetHwnd);
+                return name;
+            }
+        }
+        return "";
+    }
 }
 "@
 }
@@ -312,7 +371,7 @@ public static class StudyFocusNative
 
 function Get-DefaultConfig {
     return [ordered]@{
-        schemaVersion = 4
+        schemaVersion = 5
         goal          = ''
         resetCue      = '把手机扣下，关掉无关标签页，回到当前这一页/这一题，只完成下一个最小动作。'
         aiResetCue    = '把此刻想折腾的 AI 想法用一句话记到下方停机坪里，立刻切回 Anki 或课程材料，至少先推进 10 分钟正事。'
@@ -335,6 +394,10 @@ function Get-DefaultConfig {
         soundEnabled             = $true
         suppressDuringStretchly  = $true
         suppressDuringFullscreen = $true
+        returnToStudyApp         = [ordered]@{
+            enabled      = $true
+            processNames = @('Anki', 'Obsidian', 'wps', 'Acrobat', 'Zettlr')
+        }
         aiGuard                  = [ordered]@{
             enabled              = $true
             awApiUrl             = 'http://127.0.0.1:5600'
@@ -533,6 +596,14 @@ function Repair-Config {
     $cfg.suppressDuringStretchly  = ConvertTo-SafeBool (Get-Prop $Raw 'suppressDuringStretchly') $cfg.suppressDuringStretchly
     $cfg.suppressDuringFullscreen = ConvertTo-SafeBool (Get-Prop $Raw 'suppressDuringFullscreen') $cfg.suppressDuringFullscreen
 
+    $rawRet = Get-Prop $Raw 'returnToStudyApp'
+    if ($null -ne $rawRet) {
+        $cfg.returnToStudyApp.enabled = ConvertTo-SafeBool (Get-Prop $rawRet 'enabled') $cfg.returnToStudyApp.enabled
+        if (Test-HasProp $rawRet 'processNames') {
+            $cfg.returnToStudyApp.processNames = ConvertTo-KeywordList (Get-Prop $rawRet 'processNames') $cfg.returnToStudyApp.processNames
+        }
+    }
+
     $rawAi = Get-Prop $Raw 'aiGuard'
     if ($null -ne $rawAi) {
         $cfg.aiGuard.enabled = ConvertTo-SafeBool (Get-Prop $rawAi 'enabled') $cfg.aiGuard.enabled
@@ -601,7 +672,7 @@ function Load-Config {
     try {
         $raw = ConvertFrom-JsonSafe -Json (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
         $repaired = Repair-Config -Raw $raw
-        # Upgrade schema < 4 smoothly on disk (preserves user keywords if already >= 3)
+        # Upgrade schema < 5 smoothly on disk (preserves user keywords if already >= 3)
         $rawVer = 0
         [void][int]::TryParse([string](Get-Prop $raw 'schemaVersion' '0'), [ref]$rawVer)
         if ($rawVer -lt 3) {
@@ -610,7 +681,7 @@ function Load-Config {
             $repaired.aiGuard.studyWhitelist    = $def.aiGuard.studyWhitelist
             $repaired.aiGuard.webAiChatKeywords = $def.aiGuard.webAiChatKeywords
             Save-Config -Config $repaired -Path $Path
-        } elseif ($rawVer -lt 4) {
+        } elseif ($rawVer -lt 5) {
             Save-Config -Config $repaired -Path $Path
         }
         return $repaired
@@ -771,6 +842,9 @@ function Read-DailyStats {
                         $flowCount++
                         $trailingSnoozes = 0
                     }
+                    'micro_start' {
+                        $trailingSnoozes = 0
+                    }
                     'late_night_stop' {
                         $trailingSnoozes = 0
                     }
@@ -845,9 +919,10 @@ function Read-ParkingLotItems {
     return $items.ToArray()
 }
 
-function Complete-ParkingLotItem {
+function Update-ParkingLotItemStatus {
     param(
         [string]$Id,
+        [string]$NewStatus = 'done',
         [string]$Path = $script:ParkingPath
     )
     if ([string]::IsNullOrWhiteSpace($Id) -or -not (Test-Path -LiteralPath $Path)) { return $false }
@@ -862,7 +937,7 @@ function Complete-ParkingLotItem {
                     id     = [string](Get-Prop $obj 'id' '')
                     ts     = [string](Get-Prop $obj 'ts' '')
                     text   = [string](Get-Prop $obj 'text' '')
-                    status = 'done'
+                    status = $NewStatus
                     source = [string](Get-Prop $obj 'source' '')
                 }
                 $outLines.Add(($entry | ConvertTo-Json -Compress))
@@ -881,6 +956,33 @@ function Complete-ParkingLotItem {
         [System.IO.File]::Move($tmp, $Path, $true)
     }
     return $updated
+}
+
+function Complete-ParkingLotItem {
+    param(
+        [string]$Id,
+        [string]$Path = $script:ParkingPath
+    )
+    return (Update-ParkingLotItemStatus -Id $Id -NewStatus 'done' -Path $Path)
+}
+
+function Get-ParkingLotSummary {
+    param([string]$Path = $script:ParkingPath)
+    $all = @(Read-ParkingLotItems -Path $Path)
+    $open = [System.Collections.Generic.List[object]]::new()
+    $dropped = 0
+    $done = 0
+    foreach ($it in $all) {
+        $st = [string](Get-Prop $it 'status' 'open')
+        if ($st -eq 'open') { $open.Add($it) }
+        elseif ($st -eq 'dropped') { $dropped++ }
+        elseif ($st -eq 'done') { $done++ }
+    }
+    return [pscustomobject]@{
+        OpenItems    = $open.ToArray()
+        DroppedCount = $dropped
+        DoneCount    = $done
+    }
 }
 
 #endregion
@@ -1418,13 +1520,13 @@ if ($SelfTest) {
             $xamlMap[$xamlName] = [System.Windows.Markup.XamlReader]::Load($reader)
             $reader.Close()
         }
-        foreach ($n in @('CardRootBorder','TopAccentBar','DotAccent','TxtHeaderTitle','TxtMeta','TxtCountdown','BorderAwContext','TxtAwContext','BorderGoal','TxtGoal','PanelProbe','TxtPrompt','TxtSubHint','BtnFocused','BtnDrifted','BtnSnooze','BtnFlow','BtnClose','PanelReset','TxtResetTitle','TxtResetCue','TxtParkIdea','BtnParkSave','TxtParkError','BtnBackToWork','BarProgress')) {
+        foreach ($n in @('CardRootBorder','TopAccentBar','DotAccent','TxtHeaderTitle','TxtMeta','TxtCountdown','BorderAwContext','TxtAwContext','BorderGoal','TxtGoal','PanelProbe','TxtPrompt','TxtSubHint','BtnFocused','BtnDrifted','BtnSnooze','BtnFlow','BtnMicroStart','BtnClose','PanelReset','TxtResetTitle','TxtResetCue','TxtParkIdea','BtnParkSave','TxtParkError','BtnBackToWork','BarProgress')) {
             if ($null -eq $xamlMap['StudyFocus.xaml'].FindName($n)) { throw "StudyFocus.xaml missing $n" }
         }
-        foreach ($n in @('TxtGoal','TxtResetCue','ChkRecall','RadVariable','RadFixed','TxtMinMin','TxtMaxMin','TxtFixedMin','TxtStart','TxtEnd','TxtIdleMin','RadCorner','RadCenter','TxtTimeoutSec','ChkSound','ChkStretchly','ChkFullscreen','ChkStartup','ChkAiGuard','TxtAwLookback','TxtAwWarn','TxtFragThreshold','TxtUrgeSec','ChkLateNight','TxtLateStart','TxtLateEnd','TxtLateMin','TxtWhitelist','TxtAiKeywords','BtnCancel','BtnSave')) {
+        foreach ($n in @('TxtGoal','TxtResetCue','ChkRecall','RadVariable','RadFixed','TxtMinMin','TxtMaxMin','TxtFixedMin','TxtStart','TxtEnd','TxtIdleMin','RadCorner','RadCenter','TxtTimeoutSec','ChkSound','ChkReturnStudy','TxtStudyApps','ChkStretchly','ChkFullscreen','ChkStartup','ChkAiGuard','TxtAwLookback','TxtAwWarn','TxtFragThreshold','TxtUrgeSec','ChkLateNight','TxtLateStart','TxtLateEnd','TxtLateMin','TxtWhitelist','TxtAiKeywords','BtnCancel','BtnSave')) {
             if ($null -eq $xamlMap['SettingsDialog.xaml'].FindName($n)) { throw "SettingsDialog.xaml missing $n" }
         }
-        foreach ($n in @('TxtDateTitle','TxtNextProbe','BtnProbeNow','TxtAwSummary','TxtFocusRate','TxtFocusDetail','TxtAiDrift','TxtStreakLine','TxtOtherCount','TxtFlowCount','TxtQuickGoal','BtnUpdateGoal','TxtHourly','TxtParkHeader','BtnParkDone','TxtReviewParkInput','BtnReviewParkAdd','LstParking','LstEvents','BtnOpenLogs','BtnCloseReview')) {
+        foreach ($n in @('TxtDateTitle','TxtNextProbe','BtnProbeNow','TxtAwSummary','TxtFocusRate','TxtFocusDetail','TxtAiDrift','TxtStreakLine','TxtOtherCount','TxtFlowCount','TxtQuickGoal','BtnUpdateGoal','TxtHourly','TxtParkHeader','BtnParkDrop','BtnParkDone','TxtReviewParkInput','BtnReviewParkAdd','LstParking','LstEvents','BtnOpenLogs','BtnCloseReview')) {
             if ($null -eq $xamlMap['ReviewDialog.xaml'].FindName($n)) { throw "ReviewDialog.xaml missing $n" }
         }
 
@@ -1535,8 +1637,12 @@ if ($SelfTest) {
         $openInit = @(Read-ParkingLotItems -OnlyOpen -Path $parkPath)
         if ($openInit.Count -ne 2 -or $openInit[0].text -ne '2026-12-31T23:59:00+08:00') { throw 'parking lot ISO text preservation failed' }
         if (-not (Complete-ParkingLotItem -Id $pk1.id -Path $parkPath)) { throw 'parking lot complete failed' }
-        $openAfter = @(Read-ParkingLotItems -OnlyOpen -Path $parkPath)
-        if ($openAfter.Count -ne 1 -or $openAfter[0].id -ne $pk2.id) { throw 'parking lot state mismatch after complete' }
+        $pk3 = Add-ParkingLotItem -Text '临时想换个桌面主题' -Source 'popup' -Path $parkPath
+        if (-not (Update-ParkingLotItemStatus -Id $pk3.id -NewStatus 'dropped' -Path $parkPath)) { throw 'parking lot drop failed' }
+        $pkSum = Get-ParkingLotSummary -Path $parkPath
+        if (@($pkSum.OpenItems).Count -ne 1 -or $pkSum.OpenItems[0].id -ne $pk2.id -or $pkSum.DoneCount -ne 1 -or $pkSum.DroppedCount -ne 1) {
+            throw 'parking lot summary mismatch after done/drop'
+        }
 
         # 3c2. Shuffle-bag prompt picker never repeats within a cycle or across reshuffle boundary
         $samplePool = @('P1', 'P2', 'P3', 'P4')
@@ -1664,12 +1770,19 @@ $script:ParkTypingPaused     = $false
 $script:UrgeUnlockMonoMs     = 0L
 $script:UrgeFocusedLabel     = ''
 $script:UrgeSnoozeLabel      = ''
-$script:ConsecutiveSnoozes   = [int]$script:TodayStats.TrailingSnoozes
-$script:ParkingListIds       = @()
-$script:SettingsWindow       = $null
-$script:ReviewWindow         = $null
-$script:TrayIcon             = $null
-$script:Tray                 = $null
+$script:ConsecutiveSnoozes     = [int]$script:TodayStats.TrailingSnoozes
+$script:PendingMicroStartCheck = $false
+$script:LastRecentAiMinutes    = 0.0
+$script:LastTrayCheckMonoMs    = 0L
+$script:LastTrayAwMonoMs       = 0L
+$script:CurrentTrayColor       = ''
+$script:ParkingListIds         = @()
+$script:SettingsWindow         = $null
+$script:ReviewWindow           = $null
+$script:TrayIconNormal         = $null
+$script:TrayIconFlow           = $null
+$script:TrayIconWarn           = $null
+$script:Tray                   = $null
 $script:MiPauseToggle        = $null
 $script:App                  = $null
 $script:MainTimer            = $null
@@ -1833,17 +1946,22 @@ function Convert-Brush {
 }
 
 function New-TrayIcon {
+    param(
+        [int]$FillR = 79,
+        [int]$FillG = 70,
+        [int]$FillB = 229
+    )
     $bmp = [System.Drawing.Bitmap]::new(32, 32)
     $g   = [System.Drawing.Graphics]::FromImage($bmp)
     try {
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.Clear([System.Drawing.Color]::Transparent)
 
-        $bgBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 79, 70, 229))
+        $bgBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, $FillR, $FillG, $FillB))
         $g.FillEllipse($bgBrush, 1, 1, 30, 30)
         $bgBrush.Dispose()
 
-        $ringPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 224, 231, 255), 2.5)
+        $ringPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 241, 245, 249), 2.5)
         $g.DrawEllipse($ringPen, 7, 7, 18, 18)
         $ringPen.Dispose()
 
@@ -1865,6 +1983,47 @@ function New-TrayIcon {
     } finally {
         $g.Dispose()
         $bmp.Dispose()
+    }
+}
+
+function Invoke-ReturnToStudyApp {
+    if (-not $script:Config.returnToStudyApp.enabled) { return '' }
+    $names = [string[]]@($script:Config.returnToStudyApp.processNames)
+    if ($names.Count -eq 0) { return '' }
+    try {
+        return [StudyFocusNative]::BringStudyAppToFront($names)
+    } catch {
+        return ''
+    }
+}
+
+function Update-TrayStateIcon {
+    param([DateTimeOffset]$Now = [DateTimeOffset]::Now)
+    if ($null -eq $script:Tray) { return }
+
+    $targetColor = 'normal'
+    $inFlow = ($script:TodayStats.Streak -ge 3) -or ($null -ne $script:QuietUntil -and $Now -lt $script:QuietUntil)
+
+    if ($script:Config.aiGuard.enabled) {
+        $fg = [StudyFocusNative]::GetForegroundInfo()
+        $fgCat = Test-EventCategory -App $fg.ProcessName -Title $fg.Title -Config $script:Config
+        $warnEarlyMin = [Math]::Max(3.0, [double]$script:Config.aiGuard.warnThresholdMinutes * 0.7)
+        if ($fgCat -eq 'ai' -and $script:LastRecentAiMinutes -ge $warnEarlyMin) {
+            $targetColor = 'warn'
+        } elseif ($inFlow) {
+            $targetColor = 'flow'
+        }
+    } elseif ($inFlow) {
+        $targetColor = 'flow'
+    }
+
+    if ($targetColor -ne $script:CurrentTrayColor) {
+        $script:CurrentTrayColor = $targetColor
+        switch ($targetColor) {
+            'flow' { if ($null -ne $script:TrayIconFlow)   { $script:Tray.Icon = $script:TrayIconFlow } }
+            'warn' { if ($null -ne $script:TrayIconWarn)   { $script:Tray.Icon = $script:TrayIconWarn } }
+            default { if ($null -ne $script:TrayIconNormal) { $script:Tray.Icon = $script:TrayIconNormal } }
+        }
     }
 }
 
@@ -1940,6 +2099,7 @@ function Submit-PopupParkIdea {
     # Clear draft & close once append succeeded; refresh Review independently so errors never cause duplicate saves
     $txtBox.Text = ''
     Close-ActiveProbe
+    [void](Invoke-ReturnToStudyApp)
     try { Refresh-ReviewIfOpen } catch { Write-ErrorLog "Refresh-ReviewIfOpen failed after parking save: $_" }
 }
 
@@ -1968,7 +2128,7 @@ function Complete-Probe {
     } elseif ($Outcome -in @('drifted', 'ai_rabbit_hole')) {
         $newStreak = 0
         $script:ConsecutiveSnoozes = 0
-    } elseif ($Outcome -in @('flow_started', 'late_night_stop')) {
+    } elseif ($Outcome -in @('flow_started', 'late_night_stop', 'micro_start')) {
         $script:ConsecutiveSnoozes = 0
     } elseif ($Outcome -eq 'snoozed') {
         $script:ConsecutiveSnoozes++
@@ -2050,6 +2210,9 @@ function Show-ProbePopup {
     if ($null -ne $script:ActiveProbeWindow) { return }
 
     $ctx = Get-ProbeContext -Config $script:Config -ForcedCardStyle $ForcedCardStyle
+    if ($ctx.AwAvailable) {
+        $script:LastRecentAiMinutes = $ctx.RecentAiMinutes
+    }
 
     if ($script:Config.soundEnabled) {
         try {
@@ -2081,8 +2244,9 @@ function Show-ProbePopup {
     $btnFocused   = $win.FindName('BtnFocused')
     $btnDrifted   = $win.FindName('BtnDrifted')
     $btnSnooze    = $win.FindName('BtnSnooze')
-    $btnFlow      = $win.FindName('BtnFlow')
-    $btnClose     = $win.FindName('BtnClose')
+    $btnFlow       = $win.FindName('BtnFlow')
+    $btnMicroStart = $win.FindName('BtnMicroStart')
+    $btnClose      = $win.FindName('BtnClose')
     $btnBackWork  = $win.FindName('BtnBackToWork')
     $txtParkIdea  = $win.FindName('TxtParkIdea')
     $btnParkSave  = $win.FindName('BtnParkSave')
@@ -2092,7 +2256,21 @@ function Show-ProbePopup {
 
     $customPrompts = Load-CustomPrompts
     $fgLabel = if (-not [string]::IsNullOrWhiteSpace($ctx.ForegroundApp)) { $ctx.ForegroundApp } else { '当前窗口' }
-    if ($ctx.CardStyle -eq 'late_night_ai') {
+    if ($ctx.CardStyle -eq 'micro_start_followup') {
+        $rootBorder.BorderBrush = Convert-Brush '#059669'
+        $topBar.Background      = Convert-Brush '#10B981'
+        $dotAccent.Fill         = Convert-Brush '#34D399'
+        $bar.Background         = Convert-Brush '#10B981'
+        $txtHeader.Text         = '🚀 2 分钟微启动回访'
+        $txtHeader.Foreground   = Convert-Brush '#6EE7B7'
+
+        $txtPrompt.Text  = '2 分钟起手完成！最难的启动阶段已经跨过去了，现在进入学习状态了吗？'
+        $txtSubHint.Text = '只要进入状态，接下来顺着惯性就能轻松推进一整块复习。'
+        $btnFocused.Content    = '✓ 进入状态了，继续学'
+        $btnFocused.Background = Convert-Brush '#059669'
+        $btnDrifted.Content    = '还没进入，再拉回一次'
+        $btnSnooze.Content     = '再试 2 分钟微启动'
+    } elseif ($ctx.CardStyle -eq 'late_night_ai') {
         $rootBorder.BorderBrush = Convert-Brush '#BE123C'
         $topBar.Background      = Convert-Brush '#F43F5E'
         $dotAccent.Fill         = Convert-Brush '#FB7185'
@@ -2136,9 +2314,10 @@ function Show-ProbePopup {
             $snPool = @($script:SnoozePrompts) + @($customPrompts.snoozePrompts)
             $snTpl = Get-NonRepeatingItem -DeckName 'snooze' -Pool $snPool
             $txtPrompt.Text  = $snTpl.Replace('{n}', [string]$ctx.ConsecutiveSnoozes).Replace('{pause}', $pausePhrase)
-            $txtSubHint.Text = '如果想折腾的点子放不下，点右侧立刻停放到念头停机坪，先做 10 分钟正事。'
+            $txtSubHint.Text = '启动最难的是前 2 分钟：直接点下方「🚀 先只学 2 分钟」（无需等冷却）立刻切回学习。'
             $btnFocused.Content = '✓ 我真在学正事'
             $btnDrifted.Content = '⚠ 在逃避，拉回学习'
+            $btnMicroStart.Visibility = 'Visible'
         } else {
             $txtHeader.Text  = 'AI Vibe / 分心防沉迷'
             $aiPool = @($script:AiWarningPrompts) + @($customPrompts.aiWarningPrompts)
@@ -2245,13 +2424,26 @@ function Show-ProbePopup {
     $btnSnooze.Add_Click({
         if ($script:UrgeUnlockMonoMs -gt 0 -and [Environment]::TickCount64 -lt $script:UrgeUnlockMonoMs) { return }
         $c = $script:ActiveProbeContext
+        if ($null -ne $c -and $c.CardStyle -eq 'micro_start_followup') {
+            $script:PendingMicroStartCheck = $true
+            Complete-Probe -Outcome 'micro_start' -NextOverrideMin 2
+            [void](Invoke-ReturnToStudyApp)
+            return
+        }
         $min = if ($null -ne $c -and $c.CardStyle -eq 'late_night_ai') { 10 } else { 5 }
         Complete-Probe -Outcome 'snoozed' -NextOverrideMin $min
+    })
+
+    $btnMicroStart.Add_Click({
+        $script:PendingMicroStartCheck = $true
+        Complete-Probe -Outcome 'micro_start' -NextOverrideMin 2
+        [void](Invoke-ReturnToStudyApp)
     })
 
     $btnFlow.Add_Click({
         $script:QuietUntil = [DateTimeOffset]::Now.AddMinutes(20)
         Complete-Probe -Outcome 'flow_started' -NextOverrideMin 20
+        Update-TrayStateIcon
         Update-TrayTooltip
     })
 
@@ -2265,6 +2457,7 @@ function Show-ProbePopup {
 
     $btnBackWork.Add_Click({
         Close-ActiveProbe
+        [void](Invoke-ReturnToStudyApp)
     })
 
     $btnParkSave.Add_Click({
@@ -2396,6 +2589,8 @@ function Show-SettingsDialog {
     $win.FindName('RadCenter').IsChecked        = ($script:Config.popup.mode -eq 'center')
     $win.FindName('TxtTimeoutSec').Text         = [string]$script:Config.popup.timeoutSeconds
     $win.FindName('ChkSound').IsChecked         = [bool]$script:Config.soundEnabled
+    $win.FindName('ChkReturnStudy').IsChecked   = [bool]$script:Config.returnToStudyApp.enabled
+    $win.FindName('TxtStudyApps').Text          = ($script:Config.returnToStudyApp.processNames -join ', ')
     $win.FindName('ChkStretchly').IsChecked     = [bool]$script:Config.suppressDuringStretchly
     $win.FindName('ChkFullscreen').IsChecked    = [bool]$script:Config.suppressDuringFullscreen
     $win.FindName('ChkStartup').IsChecked       = Get-StartupEnabled
@@ -2430,7 +2625,7 @@ function Show-SettingsDialog {
         }
 
         $newCfg = [ordered]@{
-            schemaVersion        = 4
+            schemaVersion        = 5
             goal                 = $sw.FindName('TxtGoal').Text.Trim()
             resetCue             = $sw.FindName('TxtResetCue').Text.Trim()
             aiResetCue           = $script:Config.aiResetCue
@@ -2451,6 +2646,10 @@ function Show-SettingsDialog {
             }
             idleMinutes              = $sw.FindName('TxtIdleMin').Text.Trim()
             soundEnabled             = [bool]$sw.FindName('ChkSound').IsChecked
+            returnToStudyApp         = [ordered]@{
+                enabled      = [bool]$sw.FindName('ChkReturnStudy').IsChecked
+                processNames = $sw.FindName('TxtStudyApps').Text.Trim()
+            }
             suppressDuringStretchly  = [bool]$sw.FindName('ChkStretchly').IsChecked
             suppressDuringFullscreen = [bool]$sw.FindName('ChkFullscreen').IsChecked
             aiGuard                  = [ordered]@{
@@ -2557,10 +2756,11 @@ function Populate-ReviewWindow {
     }
     $Win.FindName('TxtHourly').Text = $hourlyText
 
-    # Populate Thought Parking Lot (open items, newest first)
+    # Populate Thought Parking Lot (open items, newest first + dropped count)
     $lstPark = $Win.FindName('LstParking')
     $lstPark.Items.Clear()
-    $openParks = @(Read-ParkingLotItems -OnlyOpen)
+    $parkSum   = Get-ParkingLotSummary
+    $openParks = @($parkSum.OpenItems)
     $ids = [System.Collections.Generic.List[string]]::new()
     for ($i = $openParks.Count - 1; $i -ge 0; $i--) {
         $pk = $openParks[$i]
@@ -2571,7 +2771,7 @@ function Populate-ReviewWindow {
         $ids.Add([string](Get-Prop $pk 'id' ''))
     }
     $script:ParkingListIds = $ids.ToArray()
-    $Win.FindName('TxtParkHeader').Text = "念头停机坪（待处理 $($openParks.Count) 条 · 学完正事再统一玩）"
+    $Win.FindName('TxtParkHeader').Text = "念头停机坪（待处理 $($openParks.Count) · 已冷静放弃 $($parkSum.DroppedCount) 条）"
 
     $lst = $Win.FindName('LstEvents')
     $lst.Items.Clear()
@@ -2580,6 +2780,7 @@ function Populate-ReviewWindow {
         'drifted'         = '↺ 走神已拉回'
         'ai_rabbit_hole'  = '⚠ 掉进 AI 折腾坑已拉回'
         'snoozed'         = '⏱ 推迟稍后提醒'
+        'micro_start'     = '🚀 开启 2 分钟微启动'
         'unanswered'      = '· 未作答自动收起'
         'flow_started'    = '🌊 开启 20m 心流'
         'late_night_stop' = '🌙 深夜收手休息'
@@ -2655,6 +2856,16 @@ function Show-ReviewDialog {
         }
     })
 
+    $win.FindName('BtnParkDrop').Add_Click({
+        $rw = $script:ReviewWindow
+        if ($null -eq $rw) { return }
+        $idx = $rw.FindName('LstParking').SelectedIndex
+        if ($idx -ge 0 -and $idx -lt $script:ParkingListIds.Count) {
+            [void](Update-ParkingLotItemStatus -Id $script:ParkingListIds[$idx] -NewStatus 'dropped')
+            Populate-ReviewWindow -Win $rw
+        }
+    })
+
     $win.FindName('BtnParkDone').Add_Click({
         $rw = $script:ReviewWindow
         if ($null -eq $rw) { return }
@@ -2701,9 +2912,12 @@ function Exit-StudyFocus {
             $script:Tray.Dispose()
             $script:Tray = $null
         }
-        if ($null -ne $script:TrayIcon) {
-            $script:TrayIcon.Dispose()
-            $script:TrayIcon = $null
+        foreach ($icName in @('TrayIconNormal', 'TrayIconFlow', 'TrayIconWarn')) {
+            $ic = Get-Variable -Scope Script -Name $icName -ValueOnly -ErrorAction SilentlyContinue
+            if ($null -ne $ic) {
+                $ic.Dispose()
+                Set-Variable -Scope Script -Name $icName -Value $null
+            }
         }
         if ($null -ne $script:AwHttpClient) {
             $script:AwHttpClient.Dispose()
@@ -2732,10 +2946,13 @@ try {
         $e.Handled = $true
     })
 
-    $script:TrayIcon     = New-TrayIcon
-    $script:Tray         = [System.Windows.Forms.NotifyIcon]::new()
-    $script:Tray.Icon    = $script:TrayIcon
-    $script:Tray.Visible = $true
+    $script:TrayIconNormal = New-TrayIcon -FillR 79  -FillG 70  -FillB 229  # Indigo
+    $script:TrayIconFlow   = New-TrayIcon -FillR 16  -FillG 185 -FillB 129  # Emerald (Flow/Streak)
+    $script:TrayIconWarn   = New-TrayIcon -FillR 245 -FillG 158 -FillB 11   # Amber (AI Early Warning)
+    $script:Tray           = [System.Windows.Forms.NotifyIcon]::new()
+    $script:Tray.Icon      = $script:TrayIconNormal
+    $script:CurrentTrayColor = 'normal'
+    $script:Tray.Visible   = $true
 
     $menu         = [System.Windows.Forms.ContextMenuStrip]::new()
     $miReview     = $menu.Items.Add('今日专注复盘 / ActivityWatch 实况')
@@ -2820,6 +3037,7 @@ try {
     $script:Tray.Add_DoubleClick({ Show-ReviewDialog })
 
     Schedule-NextProbe
+    Update-TrayStateIcon
     Update-TrayTooltip
     if (-not $TestNow) {
         $intervalDesc = if ($script:Config.interval.mode -eq 'variable') {
@@ -2827,7 +3045,7 @@ try {
         } else {
             "固定 $($script:Config.interval.fixedMinutes) 分钟"
         }
-        $script:Tray.ShowBalloonTip(2500, 'StudyFocus 3.0 已启动（ActivityWatch 联动）', "节奏：$intervalDesc · 支持 AI 折腾警示、$($script:Config.aiGuard.urgeSurfingSeconds) 秒冲动冷却与念头停机坪。", [System.Windows.Forms.ToolTipIcon]::Info)
+        $script:Tray.ShowBalloonTip(2500, 'StudyFocus 3.5 已启动（ActivityWatch 联动）', "节奏：$intervalDesc · 托盘变色预警、2 分钟微启动与一键拉回学习窗已就绪。", [System.Windows.Forms.ToolTipIcon]::Info)
     }
 
     # Main 1-second UI dispatcher timer
@@ -2904,6 +3122,22 @@ try {
                 try { Refresh-ReviewIfOpen } catch { }
                 return
             }
+        }
+
+        # 3c. Periodic zero-interrupt tray icon color update (every 15s foreground; AW refresh at most every 60s if in AI window)
+        if (($nowMonoMs - $script:LastTrayCheckMonoMs) -ge 15000L) {
+            $script:LastTrayCheckMonoMs = $nowMonoMs
+            if ($script:Config.aiGuard.enabled -and ($nowMonoMs - $script:LastTrayAwMonoMs) -ge 60000L) {
+                $fgCheck = [StudyFocusNative]::GetForegroundInfo()
+                if ((Test-EventCategory -App $fgCheck.ProcessName -Title $fgCheck.Title -Config $script:Config) -eq 'ai') {
+                    $script:LastTrayAwMonoMs = $nowMonoMs
+                    $awTray = Query-AwWindowSummary -StartDt $now.AddMinutes(-$script:Config.aiGuard.lookbackMinutes) -EndDt $now -Config $script:Config
+                    if ($awTray.Available -and $awTray.HasCoverage) {
+                        $script:LastRecentAiMinutes = $awTray.AiMinutes
+                    }
+                }
+            }
+            Update-TrayStateIcon -Now $now
         }
 
         # 4. Handle active popup urge-surfing cooldown, hover-paused countdown, and reset cue timeout
@@ -3007,8 +3241,13 @@ try {
             Update-TrayTooltip
         }
 
-        # 8. Due check (also respects Late-Night Guard AI threshold when outside normal study hours)
+        # 8. Due check (also respects Micro-Start 2m follow-up & Late-Night Guard AI threshold)
         if ($now -ge $script:NextProbeAt) {
+            if ($script:PendingMicroStartCheck) {
+                $script:PendingMicroStartCheck = $false
+                Show-ProbePopup -ForcedCardStyle 'micro_start_followup'
+                return
+            }
             $inStudy = Test-WithinStudyHours -StartHHMM $script:Config.schedule.start -EndHHMM $script:Config.schedule.end -Now $now.LocalDateTime
             if (-not $inStudy -and (Test-LateNightGuardWindow -Config $script:Config -Now $now)) {
                 if (($now - $script:LastLateNightCheckAt).TotalSeconds -lt 60) { return }

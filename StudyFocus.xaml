@@ -226,6 +226,16 @@
                                 Padding="10,6"
                                 Visibility="Collapsed"
                                 ToolTip="已连续专注，开启 20 分钟免打扰"/>
+
+                        <Button x:Name="BtnMicroStart"
+                                Grid.Column="2"
+                                Content="🚀 先只学 2 分钟"
+                                Background="#059669"
+                                Foreground="#FFFFFF"
+                                Style="{StaticResource CardButtonBase}"
+                                Padding="10,6"
+                                Visibility="Collapsed"
+                                ToolTip="无需等待冷却，立刻切回学习窗试学 2 分钟"/>
                     </Grid>
                 </StackPanel>
 

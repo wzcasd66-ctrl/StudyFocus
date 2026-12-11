@@ -201,6 +201,15 @@
             </Grid>
 
             <CheckBox x:Name="ChkSound" Content="弹窗时播放轻柔系统提示音"/>
+            <CheckBox x:Name="ChkReturnStudy" Content="点「回到学习 / 先学 2 分钟」时自动把后台学习软件拉到前台"/>
+            <Grid Margin="18,2,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="优先拉回进程（逗号分隔）：" Foreground="#94A3B8" Margin="0,0,6,0"/>
+                <TextBox x:Name="TxtStudyApps" Grid.Column="1"/>
+            </Grid>
             <CheckBox x:Name="ChkStretchly" Content="检测到本机 Stretchly 正在提醒休息时自动避让"/>
             <CheckBox x:Name="ChkFullscreen" Content="检测到全屏应用（如全屏视频/PPT/游戏）时自动避让"/>
             <CheckBox x:Name="ChkStartup" Content="开机自动静默启动（写入当前用户启动项，免管理员权限）"/>
