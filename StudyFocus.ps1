@@ -13,6 +13,7 @@ $script:DataDir      = Join-Path $env:LOCALAPPDATA 'StudyFocus'
 $script:LogsDir      = Join-Path $script:DataDir 'logs'
 $script:ConfigPath   = Join-Path $script:DataDir 'config.json'
 $script:ParkingPath  = Join-Path $script:DataDir 'parking-lot.jsonl'
+$script:PromptsPath  = Join-Path $script:DataDir 'prompts.json'
 $script:ErrorLogPath = Join-Path $script:DataDir 'startup-error.log'
 $script:LauncherVbs  = Join-Path $script:AppDir '启动专注提醒.vbs'
 $script:RunRegPath   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -1329,6 +1330,38 @@ function Get-NonRepeatingItem {
     return $next
 }
 
+function Load-CustomPrompts {
+    param([string]$Path = $script:PromptsPath)
+    $res = @{
+        prompts          = @()
+        recallPrompts    = @()
+        aiWarningPrompts = @()
+        snoozePrompts    = @()
+        lateNightPrompts = @()
+        subHints         = @()
+    }
+    if (-not (Test-Path -LiteralPath $Path)) { return $res }
+    try {
+        $raw = ConvertFrom-JsonSafe -Json (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
+        foreach ($key in @($res.Keys)) {
+            if (Test-HasProp $raw $key) {
+                $res[$key] = ConvertTo-KeywordList (Get-Prop $raw $key) @()
+            }
+        }
+    } catch {
+        Write-ErrorLog "Custom prompts load failed ($Path): $_"
+    }
+    return $res
+}
+
+function Format-OpportunityCostHint {
+    param([double]$Minutes)
+    if ($Minutes -lt 5) { return '' }
+    $ankiCards = [int][Math]::Max(5, [Math]::Round($Minutes * 2.0))
+    $problems  = [int][Math]::Max(1, [Math]::Round($Minutes / 6.0))
+    return "（≈ 可刷 $ankiCards 张 Anki 或 $problems 道题）"
+}
+
 function Get-SuppressionReason {
     param($Config, [DateTimeOffset]$Now = [DateTimeOffset]::Now)
     if ($script:IsIndefinitelyPaused) { return '手动暂停中' }
@@ -1517,6 +1550,13 @@ if ($SelfTest) {
         }
         if ($seenCycle.Count -ne 4) { throw 'shuffle-bag did not cover full pool before reshuffling' }
 
+        # 3c3. Custom prompts.json loader + opportunity cost formatter
+        $cpPath = Join-Path $tempDir 'prompts.json'
+        '{"prompts":["自定义考研提醒1","自定义考研提醒2"],"aiWarningPrompts":["别玩模型了快去刷题"]}' | Set-Content -LiteralPath $cpPath -Encoding UTF8
+        $cp = Load-CustomPrompts -Path $cpPath
+        if (@($cp.prompts).Count -ne 2 -or @($cp.aiWarningPrompts).Count -ne 1) { throw 'custom prompts.json load failed' }
+        if ((Format-OpportunityCostHint 15) -notlike '*30 张 Anki*') { throw 'opportunity cost format failed' }
+
         # 3d. Stretchly profile parser (read-only)
         $stMockPath = Join-Path $tempDir 'stretchly-config.json'
         '{"microbreakInterval":1500000,"microbreakDuration":30000,"breakInterval":2,"breakDuration":300000,"naturalBreaksInactivityResetTime":300000}' | Set-Content -Path $stMockPath -Encoding UTF8
@@ -1637,6 +1677,7 @@ $script:IsShuttingDown       = $false
 $script:ForceInitialProbe    = ($TestNow -or $TriggerNow)
 
 $script:Prompts = @(
+    # 元认知监控 & 惯性打断
     '过去这几分钟，你在推进眼前的学习目标吗？',
     '停一秒自查：现在做的事，是主动学习还是惯性分心？',
     '你的注意力还在书页、题目或笔记上，还是已经飘走了？',
@@ -1648,13 +1689,21 @@ $script:Prompts = @(
     '检查一下手头状态：有没有因为遇到一道难题，就下意识逃去干别的？',
     '先别管全局进度，把眼前这一页或这一题啃完就是胜利。',
     '如果今天只剩最后 30 分钟学习，你会把时间花在现在这件事上吗？',
-    '注意一下呼吸和坐姿：放松肩膀，把视线拉回当前任务。',
     '别让“顺手查一下”演变成半小时的漫游，立刻回到主线。',
     '刚才那 10 分钟，你的产出是什么？（看完一节 / 刷完 10 张卡 / 搞懂一道错题）',
     '难啃的地方往往最提分——别切窗口，试着再多盯它 3 分钟。',
     '此刻的大脑是在“输入消化”，还是在“刷信息求安慰”？',
+    '进度条不会自己往前走：聚焦眼前唯一一件正在做的事。',
+    # Focusmate / Caveday 风格：虚拟自习搭子 & 单任务仪式
+    'Focusmate 自检：假设对面坐着同步自习的搭子，你怎么汇报刚过去 10 分钟的进展？',
+    'Caveday 单任务仪式：现在立刻关掉 2 个与当前学习无关的标签页或后台窗。',
     '把手机翻面扣在伸手够不到的地方，专注打完下一局 10 分钟。',
-    '进度条不会自己往前走：聚焦眼前唯一一件正在做的事。'
+    '行动先于动力：别等“有状态了”才开始，动笔写下第一行状态就会追上来。',
+    # One Sec / Mindfulness 风格：体感微重置
+    '体感校准：松开紧咬的牙关、沉下肩膀、深呼一口气，把视线拉回当前任务。',
+    '此刻你的身体是紧绷焦虑，还是平稳投入？放慢呼吸 2 秒再继续。',
+    '不需要完美开局：允许自己笨拙地推进眼前这一小页。',
+    '少开一个窗口，就少一份注意力残留——现在只盯眼前这一个主窗口。'
 )
 
 $script:RecallPrompts = @(
@@ -1669,10 +1718,15 @@ $script:RecallPrompts = @(
     '检验真懂：把答案盖住，下一道同类型题你现在能独立写出第一步吗？',
     '区分“看懂了”和“会做了”：眼过千遍不如自己动笔推一遍。',
     '给知识打标签：刚看的内容属于“核心高频考点”，还是“顺带了解”？',
-    '主动提问：关于手头这一小节，你现在能提出一个什么“为什么”？'
+    '主动提问：关于手头这一小节，你现在能提出一个什么“为什么”？',
+    '合上资料默想：这 10 分钟里，哪一个概念是明天最容易忘、值得立刻制卡的？',
+    '反向检验：如果出题人想把刚学的定理改成易错干扰项，会改哪个前提条件？',
+    '压缩提炼：能不能把刚才看的这一整页，压缩成 3 个关键词记住？',
+    '考场迁移：遇到这道题的变式时，触发我想到这个方法的关键“题眼”是什么？'
 )
 
 $script:AiWarningPrompts = @(
+    # 伪勤奋 & AI Vibe 折腾直击
     '你现在是在用 AI 推进核心学习目标，还是又在折腾模型、插件或小玩具？',
     '警惕“伪勤奋”：眼前这个 AI 折腾，是今天必须完成的任务，还是多巴胺上头？',
     '停一下：如果现在先切回 Anki 或课程材料，接下来的 10 分钟你能推进哪一步？',
@@ -1690,7 +1744,14 @@ $script:AiWarningPrompts = @(
     '每次“再改最后一行/再看最后一个帖子”，回头一看就是 40 分钟没了。',
     '把好奇心先寄存在停机坪里：现在的主线任务比这个技术玩具重要得多。',
     '多巴胺骗你觉得“我在学前沿技术”，但你心里清楚现在真正该干的是什么。',
-    '给自己一个干脆的切换：点右侧停放念头，深呼吸，切回学习窗口只做第一步。'
+    '给自己一个干脆的切换：点右侧停放念头，深呼吸，切回学习窗口只做第一步。',
+    # Opal / One Sec / Beeminder 风格：摩擦拦截 & 未来自我问责
+    'Opal 式停顿：先深呼吸一次再决定——继续留在这里，今晚复盘的自己会满意吗？',
+    '抓住你了！此刻点开这个窗口，是在帮未来的自己，还是在躲开一道难啃的题？',
+    '如果此刻你的进度条正在掉血（Habitica 模式），你愿意为这个窗口交出今天的专注分吗？',
+    'Beeminder 偏航警报：你正从主线学习轨道偏出，现在拉回方向盘成本最低！',
+    '别让“再试一个参数”偷走你一整段完整复习块——先存停机坪，学完再痛快玩。',
+    '想象 1 小时后的自己回头看 ActivityWatch：希望看到的是复习时长，还是又一小时折腾？'
 )
 
 $script:SnoozePrompts = @(
@@ -1701,7 +1762,9 @@ $script:SnoozePrompts = @(
     '你连续按了 {n} 次推迟——试着别等“准备好”，只花 2 分钟翻开第一页就行。{pause}',
     '已经推迟 {n} 轮了，如果心里挂着别的想法，不如直接扔进念头停机坪再开工。{pause}',
     '连推 {n} 次说明当前阻力偏高：把任务拆小到“只做 1 道题 / 5 张卡”再启动吧。{pause}',
-    '连续推迟 {n} 次了：停下来诚实判断，现在是真有急事，还是在逃避开始？{pause}'
+    '连续推迟 {n} 次了：停下来诚实判断，现在是真有急事，还是在逃避开始？{pause}',
+    '第 {n} 次按推迟键：每次推迟都在训练大脑“可以等会儿再学”，现在打断这个习惯吧。{pause}',
+    '已经连推 {n} 次——不用一口气学 1 小时，只承诺接下来 5 分钟不做别的，能做到吗？{pause}'
 )
 
 $script:LateNightPrompts = @(
@@ -1712,7 +1775,9 @@ $script:LateNightPrompts = @(
     '{time} 深夜守卫提醒：这个点子记进停机坪绝对丢不了，明早头脑清醒时 5 分钟就能搞定。',
     '都 {time} 了，立刻停下当前这轮折腾，合上工具去洗漱睡觉，明早你会感谢现在的自己。',
     '现在 {time}：深夜写出来的东西往往越调越乱，把念头存档，给大脑按暂停键吧。',
-    '已经 {time}，别跟睡意较劲了——把最后的想法留在停机坪，今晚到此为止。'
+    '已经 {time}，别跟睡意较劲了——把最后的想法留在停机坪，今晚到此为止。',
+    '深夜 {time} 睡眠保护：睡眠期间海马体才会把今天背的内容转成长期记忆，快去睡吧。',
+    '现在 {time} 了：把明天醒来想试的第一步写进停机坪，现在立刻关屏休息。'
 )
 
 $script:SubHints = @(
@@ -1729,7 +1794,11 @@ $script:SubHints = @(
     '连续专注 3 次后会自动解锁「深度心流 20m」按钮，保护你的沉浸状态。',
     '真正的掌控感不是从不走神，而是每次走神都能在几分钟内温和拉回。',
     '卡壳超过 5 分钟可以先记下疑问继续往下推，别让一个死角把你逼去刷网页。',
-    '右键托盘图标随时可以打开复盘，看看今天哪个时段最容易掉坑。'
+    '右键托盘图标随时可以打开复盘，看看今天哪个时段最容易掉坑。',
+    'Opal / One Sec 原则：在冲动和点击之间插进几秒停顿，就能挡掉大半惯性摸鱼。',
+    'Focusmate 技巧：把当前这 10 分钟要完成的结果具体化，大脑才不会四处乱逛。',
+    '想要自定义专属打气词或狠话，可在 %LOCALAPPDATA%\StudyFocus\prompts.json 里追加。',
+    'Stretchly 休息结束回来是最佳重启点：趁刚放松完，直接切回主线学习。'
 )
 
 function Schedule-NextProbe {
@@ -2021,6 +2090,7 @@ function Show-ProbePopup {
 
     $txtMeta.Text = " · 今日专注 $($script:TodayStats.Focused)/$($script:TodayStats.Answered)"
 
+    $customPrompts = Load-CustomPrompts
     $fgLabel = if (-not [string]::IsNullOrWhiteSpace($ctx.ForegroundApp)) { $ctx.ForegroundApp } else { '当前窗口' }
     if ($ctx.CardStyle -eq 'late_night_ai') {
         $rootBorder.BorderBrush = Convert-Brush '#BE123C'
@@ -2033,12 +2103,14 @@ function Show-ProbePopup {
         $borderAw.Background    = Convert-Brush '#2C1219'
         $borderAw.BorderBrush   = Convert-Brush '#BE123C'
         $txtAw.Foreground       = Convert-Brush '#FECDD3'
-        $awPart = if ($ctx.AwAvailable) { "近 $($ctx.LookbackMinutes) 分钟已在 AI/工具停留 $($ctx.RecentAiMinutes) 分钟" } else { '检测到仍在 AI/折腾窗口' }
+        $costTag = if ($ctx.AwAvailable) { Format-OpportunityCostHint $ctx.RecentAiMinutes } else { '' }
+        $awPart = if ($ctx.AwAvailable) { "近 $($ctx.LookbackMinutes) 分钟已在 AI/工具停留 $($ctx.RecentAiMinutes) 分钟$costTag" } else { '检测到仍在 AI/折腾窗口' }
         $txtAw.Text = "当前：$fgLabel  ·  $awPart"
         $borderAw.Visibility    = 'Visible'
 
         $timeNowStr = (Get-Date).ToString('HH:mm')
-        $lnTpl = Get-NonRepeatingItem -DeckName 'late_night' -Pool $script:LateNightPrompts
+        $lnPool = @($script:LateNightPrompts) + @($customPrompts.lateNightPrompts)
+        $lnTpl = Get-NonRepeatingItem -DeckName 'late_night' -Pool $lnPool
         $txtPrompt.Text  = $lnTpl.Replace('{time}', $timeNowStr)
         $txtSubHint.Text = '深夜意志力最低，最容易一调就到凌晨 1 点；点右侧可先停放想法再去睡。'
         $btnFocused.Content = '好，准备收手休息'
@@ -2052,7 +2124,8 @@ function Show-ProbePopup {
         $bar.Background         = Convert-Brush '#F59E0B'
         $txtHeader.Foreground   = Convert-Brush '#FDE68A'
 
-        $awPart = if ($ctx.AwAvailable) { "近 $($ctx.LookbackMinutes) 分钟 AI/分心 $($ctx.RecentAiMinutes) 分钟 · 切窗 $($ctx.SwitchCount) 次" } else { '当前处于 AI/分心窗口' }
+        $costTag = if ($ctx.AwAvailable) { Format-OpportunityCostHint $ctx.RecentAiMinutes } else { '' }
+        $awPart = if ($ctx.AwAvailable) { "近 $($ctx.LookbackMinutes) 分钟 AI/分心 $($ctx.RecentAiMinutes) 分钟$costTag · 切窗 $($ctx.SwitchCount) 次" } else { '当前处于 AI/分心窗口' }
         $txtAw.Text = "ActivityWatch：$fgLabel  ·  $awPart"
         $borderAw.Visibility = 'Visible'
 
@@ -2060,25 +2133,33 @@ function Show-ProbePopup {
             $uSecCfg = [int]$script:Config.aiGuard.urgeSurfingSeconds
             $pausePhrase = if ($uSecCfg -gt 0) { "先停 $uSecCfg 秒想清楚。" } else { '诚实判断一下当下状态。' }
             $txtHeader.Text  = "连续推迟防逃避警示（已连推 $($ctx.ConsecutiveSnoozes) 次）"
-            $snTpl = Get-NonRepeatingItem -DeckName 'snooze' -Pool $script:SnoozePrompts
+            $snPool = @($script:SnoozePrompts) + @($customPrompts.snoozePrompts)
+            $snTpl = Get-NonRepeatingItem -DeckName 'snooze' -Pool $snPool
             $txtPrompt.Text  = $snTpl.Replace('{n}', [string]$ctx.ConsecutiveSnoozes).Replace('{pause}', $pausePhrase)
             $txtSubHint.Text = '如果想折腾的点子放不下，点右侧立刻停放到念头停机坪，先做 10 分钟正事。'
             $btnFocused.Content = '✓ 我真在学正事'
             $btnDrifted.Content = '⚠ 在逃避，拉回学习'
         } else {
             $txtHeader.Text  = 'AI Vibe / 分心防沉迷'
-            $txtPrompt.Text  = Get-NonRepeatingItem -DeckName 'ai_warning' -Pool $script:AiWarningPrompts
-            $txtSubHint.Text = '网页 AI Chat 与白名单窗口会自动归类为学习；若此刻上头了，点右侧立刻停放念头切回学习。'
+            $aiPool = @($script:AiWarningPrompts) + @($customPrompts.aiWarningPrompts)
+            $txtPrompt.Text  = Get-NonRepeatingItem -DeckName 'ai_warning' -Pool $aiPool
+            # Forest-style streak loss-aversion hint when user has an active streak >= 2
+            if ($script:TodayStats.Streak -ge 2) {
+                $txtSubHint.Text = "🛡 守住连胜：你今天已经攒下 $($script:TodayStats.Streak) 连专注，别让这波好节奏断在这个窗口上！"
+            } else {
+                $txtSubHint.Text = '网页 AI Chat 与白名单窗口会自动归类为学习；若此刻上头了，点右侧立刻停放念头切回学习。'
+            }
             $btnFocused.Content = '✓ 正经用 AI 学正事'
             $btnDrifted.Content = '⚠ 掉进 AI 坑，切回学习'
         }
     } else {
-        $pool = @($script:Prompts)
+        $pool = @($script:Prompts) + @($customPrompts.prompts)
         if ($script:Config.recallPromptsEnabled) {
-            $pool += $script:RecallPrompts
+            $pool += @($script:RecallPrompts) + @($customPrompts.recallPrompts)
         }
+        $subPool = @($script:SubHints) + @($customPrompts.subHints)
         $txtPrompt.Text  = Get-NonRepeatingItem -DeckName 'normal' -Pool $pool
-        $txtSubHint.Text = Get-NonRepeatingItem -DeckName 'subhint' -Pool $script:SubHints
+        $txtSubHint.Text = Get-NonRepeatingItem -DeckName 'subhint' -Pool $subPool
 
         $fragTh = [int]$script:Config.aiGuard.fragmentationThreshold
         if ($ctx.AwAvailable -and $ctx.SwitchCount -ge $fragTh) {

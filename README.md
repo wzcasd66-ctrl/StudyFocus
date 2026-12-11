@@ -59,6 +59,7 @@ pwsh -NoProfile -STA -File .\StudyFocus.ps1 -SelfTest
 
 所有配置、日志与念头停机坪数据全部保存在本机，不上传任何云端服务：
 - 配置：`%LOCALAPPDATA%\StudyFocus\config.json`
+- 可选自定义提示语库：`%LOCALAPPDATA%\StudyFocus\prompts.json`（支持 `prompts`、`recallPrompts`、`aiWarningPrompts`、`snoozePrompts`、`lateNightPrompts`、`subHints` 数组，自动与内置 102 条洗牌语库合并）
 - 念头停机坪：`%LOCALAPPDATA%\StudyFocus\parking-lot.jsonl`
 - 每日抽查日志：`%LOCALAPPDATA%\StudyFocus\logs\YYYY-MM-DD.jsonl`
 
