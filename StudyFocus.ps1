@@ -314,7 +314,7 @@ function Get-DefaultConfig {
             enabled              = $true
             awApiUrl             = 'http://127.0.0.1:5600'
             lookbackMinutes        = 30
-            warnThresholdMinutes   = 15
+            warnThresholdMinutes   = 10
             fragmentationThreshold = 35
             urgeSurfingSeconds     = 4
             webAiChatAsStudy       = $true
@@ -324,8 +324,8 @@ function Get-DefaultConfig {
                 'cerebras', 'sambanova', 'poe', 'qwen chat', '通义'
             )
             aiKeywords           = @(
-                'antigravity', 'workbuddy', 'windowsterminal', 'pwsh', 'cmd.exe',
-                '豆包工作', 'linux.do', 'linux do', 'cursor', 'opencode',
+                'antigravity', 'workbuddy', 'deepseek harness', 'windowsterminal', 'pwsh', 'cmd.exe',
+                '豆包工作', 'linux.do', 'linux do', '知乎', 'cursor', 'opencode',
                 'trae', 'zed', 'qoder', 'cline', 'qwen', 'cherry', 'strata', 'π - session'
             )
             studyWhitelist       = @(
@@ -848,8 +848,8 @@ function Test-EventCategory {
         }
     }
 
-    # 2. Explicit community / agent work mode override (before web AI chat so e.g. "最新ChatGPT话题 - LINUX DO" or "豆包工作" is caught)
-    foreach ($overrideKw in @('linux.do', 'linux do', '豆包工作')) {
+    # 2. Explicit community / agent work mode override (before web AI chat so e.g. "最新ChatGPT话题 - LINUX DO", "豆包工作", "DeepSeek Harness", or "知乎" is caught)
+    foreach ($overrideKw in @('linux.do', 'linux do', '豆包工作', 'deepseek harness', '知乎')) {
         if ($combined.Contains($overrideKw)) {
             return 'ai'
         }
@@ -978,6 +978,20 @@ function Ensure-AwBuckets {
     }
 }
 
+function Parse-AwQueryEvents {
+    param([string]$ResponseJson)
+    if ([string]::IsNullOrWhiteSpace($ResponseJson)) { return @() }
+    $parsed = $ResponseJson | ConvertFrom-Json -NoEnumerate
+    if ($parsed -is [System.Array] -and $parsed.Count -gt 0) {
+        $first = $parsed[0]
+        if ($first -is [System.Array]) {
+            return $first
+        }
+        return $parsed
+    }
+    return @()
+}
+
 function Query-AwWindowSummary {
     param(
         [DateTimeOffset]$StartDt,
@@ -1028,8 +1042,7 @@ function Query-AwWindowSummary {
             $content.Dispose()
         }
 
-        $parsed = $respJson | ConvertFrom-Json
-        $events = if ($parsed -is [System.Array] -and $parsed.Count -gt 0) { $parsed[0] } else { @() }
+        $events = @(Parse-AwQueryEvents -ResponseJson $respJson)
         return (Aggregate-AwEvents -Events $events -Config $Config)
     } catch {
         $script:AwBackoffUntil = $now.AddMinutes(2)
@@ -1054,12 +1067,15 @@ function Get-ProbeContext {
     )
 
     $cardStyle = 'normal'
+    $snoozeEscalated = ($script:ConsecutiveSnoozes -ge 2)
     if (-not [string]::IsNullOrWhiteSpace($ForcedCardStyle)) {
         $cardStyle = $ForcedCardStyle
     } elseif ($inLateNight -and $fgCat -eq 'ai' -and (
         (-not $awRecent.Available) -or ($awRecent.AiMinutes -ge $Config.aiGuard.lateNightGuard.aiTriggerMinutes)
     )) {
         $cardStyle = 'late_night_ai'
+    } elseif ($snoozeEscalated) {
+        $cardStyle = 'ai_warning'
     } elseif ($Config.aiGuard.enabled -and $fgCat -eq 'ai' -and (
         ($awRecent.Available -and $awRecent.AiMinutes -ge $Config.aiGuard.warnThresholdMinutes) -or
         (-not $awRecent.Available)
@@ -1068,15 +1084,17 @@ function Get-ProbeContext {
     }
 
     return [pscustomobject]@{
-        CardStyle       = $cardStyle
-        ForegroundApp   = $fg.ProcessName
-        ForegroundTitle = $fg.Title
-        ForegroundCat   = $fgCat
-        AwAvailable     = $awRecent.Available
-        RecentAiMinutes = $awRecent.AiMinutes
-        SwitchCount     = $awRecent.SwitchCount
-        LookbackMinutes = $lookback
-        TopAiApp        = $awRecent.TopAiApp
+        CardStyle          = $cardStyle
+        SnoozeEscalated    = $snoozeEscalated
+        ConsecutiveSnoozes = $script:ConsecutiveSnoozes
+        ForegroundApp      = $fg.ProcessName
+        ForegroundTitle    = $fg.Title
+        ForegroundCat      = $fgCat
+        AwAvailable        = $awRecent.Available
+        RecentAiMinutes    = $awRecent.AiMinutes
+        SwitchCount        = $awRecent.SwitchCount
+        LookbackMinutes    = $lookback
+        TopAiApp           = $awRecent.TopAiApp
     }
 }
 
@@ -1281,6 +1299,13 @@ if ($SelfTest) {
             throw "AW aggregate mismatch: $($agg | ConvertTo-Json -Compress)"
         }
 
+        # 3a. Nested AW JSON response parsing (-NoEnumerate regression check!)
+        $nestedJson = '[[{"duration":600,"data":{"app":"Antigravity.exe","title":"配置模型"}},{"duration":300,"data":{"app":"WorkBuddy-app.exe","title":"WorkBuddy"}},{"duration":300,"data":{"app":"msedge.exe","title":"首页 - 知乎"}}]]'
+        $parsedNested = @(Parse-AwQueryEvents -ResponseJson $nestedJson)
+        if ($parsedNested.Count -ne 3) { throw "nested AW JSON unrolling regression: got $($parsedNested.Count)" }
+        $nestedAgg = Aggregate-AwEvents -Events $parsedNested -Config $defCfg
+        if ($nestedAgg.AiMinutes -ne 20.0) { throw "nested AW AiMinutes mismatch: got $($nestedAgg.AiMinutes)" }
+
         # 3b. Switch counting edge cases: A->B(1s)->A = 0, A->B(1s)->C = 1, A->Lock->B = 0
         $swCase1 = @(
             [pscustomobject]@{ duration = 60; data = [pscustomobject]@{ app = 'Anki.exe'; title = 'Anki' } },
@@ -1418,6 +1443,7 @@ $script:ParkTypingPaused     = $false
 $script:UrgeUnlockAt         = $null
 $script:UrgeFocusedLabel     = ''
 $script:UrgeSnoozeLabel      = ''
+$script:ConsecutiveSnoozes   = 0
 $script:ParkingListIds       = @()
 $script:SettingsWindow       = $null
 $script:ReviewWindow         = $null
@@ -1595,8 +1621,14 @@ function Complete-Probe {
     $newStreak = $script:TodayStats.Streak
     if ($Outcome -eq 'focused') {
         $newStreak++
+        $script:ConsecutiveSnoozes = 0
     } elseif ($Outcome -in @('drifted', 'ai_rabbit_hole')) {
         $newStreak = 0
+        $script:ConsecutiveSnoozes = 0
+    } elseif ($Outcome -eq 'flow_started') {
+        $script:ConsecutiveSnoozes = 0
+    } elseif ($Outcome -eq 'snoozed') {
+        $script:ConsecutiveSnoozes++
     }
 
     Write-ProbeLog -ProbeId $pidToLog `
@@ -1741,17 +1773,25 @@ function Show-ProbePopup {
         $topBar.Background      = Convert-Brush '#F59E0B'
         $dotAccent.Fill         = Convert-Brush '#FBBF24'
         $bar.Background         = Convert-Brush '#F59E0B'
-        $txtHeader.Text         = 'AI Vibe 折腾防沉迷'
         $txtHeader.Foreground   = Convert-Brush '#FDE68A'
 
-        $awPart = if ($ctx.AwAvailable) { "近 $($ctx.LookbackMinutes) 分钟 AI 折腾 $($ctx.RecentAiMinutes) 分钟 · 切窗 $($ctx.SwitchCount) 次" } else { '当前处于 AI Vibe 窗口' }
+        $awPart = if ($ctx.AwAvailable) { "近 $($ctx.LookbackMinutes) 分钟 AI/分心 $($ctx.RecentAiMinutes) 分钟 · 切窗 $($ctx.SwitchCount) 次" } else { '当前处于 AI/分心窗口' }
         $txtAw.Text = "ActivityWatch：$fgLabel  ·  $awPart"
         $borderAw.Visibility = 'Visible'
 
-        $txtPrompt.Text  = ($script:AiWarningPrompts | Get-Random)
-        $txtSubHint.Text = '网页 AI Chat 与白名单窗口会自动归类为学习；若此刻上头了，点右侧立刻停放念头切回学习。'
-        $btnFocused.Content = '✓ 正经用 AI 学正事'
-        $btnDrifted.Content = '⚠ 掉进 AI 坑，切回学习'
+        if ($ctx.SnoozeEscalated) {
+            $txtHeader.Text  = "连续推迟防逃避警示（已连推 $($ctx.ConsecutiveSnoozes) 次）"
+            $txtPrompt.Text  = "你已经连续推迟了 $($ctx.ConsecutiveSnoozes) 次，是不是正在逃避眼前的学习任务？先停 4 秒想清楚。"
+            $txtSubHint.Text = '如果想折腾的点子放不下，点右侧立刻停放到念头停机坪，先做 10 分钟正事。'
+            $btnFocused.Content = '✓ 我真在学正事'
+            $btnDrifted.Content = '⚠ 在逃避，拉回学习'
+        } else {
+            $txtHeader.Text  = 'AI Vibe / 分心防沉迷'
+            $txtPrompt.Text  = ($script:AiWarningPrompts | Get-Random)
+            $txtSubHint.Text = '网页 AI Chat 与白名单窗口会自动归类为学习；若此刻上头了，点右侧立刻停放念头切回学习。'
+            $btnFocused.Content = '✓ 正经用 AI 学正事'
+            $btnDrifted.Content = '⚠ 掉进 AI 坑，切回学习'
+        }
     } else {
         $pool = @($script:Prompts)
         if ($script:Config.recallPromptsEnabled) {
