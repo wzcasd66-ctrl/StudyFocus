@@ -340,7 +340,7 @@ function Get-DefaultConfig {
             lookbackMinutes        = 30
             warnThresholdMinutes   = 10
             fragmentationThreshold = 35
-            urgeSurfingSeconds     = 4
+            urgeSurfingSeconds     = 8
             webAiChatAsStudy       = $true
             webAiChatKeywords    = @(
                 'google ai studio', 'aistudio', 'chatgpt', 'deepseek', 'google gemini',
@@ -551,7 +551,7 @@ function Repair-Config {
         if ([int]::TryParse([string](Get-Prop $rawAi 'fragmentationThreshold' ''), [ref]$ft)) {
             $cfg.aiGuard.fragmentationThreshold = [Math]::Clamp($ft, 5, 200)
         }
-        $us = 4
+        $us = 8
         if ([int]::TryParse([string](Get-Prop $rawAi 'urgeSurfingSeconds' ''), [ref]$us)) {
             $cfg.aiGuard.urgeSurfingSeconds = [Math]::Clamp($us, 0, 15)
         }
@@ -2627,7 +2627,7 @@ try {
         } else {
             "固定 $($script:Config.interval.fixedMinutes) 分钟"
         }
-        $script:Tray.ShowBalloonTip(2500, 'StudyFocus 3.0 已启动（ActivityWatch 联动）', "节奏：$intervalDesc · 支持 AI 折腾警示、4 秒冲动冷却与念头停机坪。", [System.Windows.Forms.ToolTipIcon]::Info)
+        $script:Tray.ShowBalloonTip(2500, 'StudyFocus 3.0 已启动（ActivityWatch 联动）', "节奏：$intervalDesc · 支持 AI 折腾警示、$($script:Config.aiGuard.urgeSurfingSeconds) 秒冲动冷却与念头停机坪。", [System.Windows.Forms.ToolTipIcon]::Info)
     }
 
     # Main 1-second UI dispatcher timer
